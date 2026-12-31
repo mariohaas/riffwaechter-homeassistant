@@ -8,7 +8,7 @@ Rein lesende Frühwarnung für Meerwasseraquarien. Entwicklungsstand, noch keine
 2. HA-Einrichtung, persistenter Zustand und getrennte Anzeigen für Biologie, Datenqualität und Atemkalk. Neustart und Datenlücken dürfen keine neuen Proben erzeugen.
 3. Installation prüfen und historische Problemphasen im Beobachtungsmodus auswerten. Problemdaten vom Lernen ausschließen. Benachrichtigungen erst nach Validierung.
 
-Tests lokal mit `python3 -m unittest discover -s tests -v`. CI ausschließlich auf GitHub-gehosteten Runnern bis zur Freigabe.
+Tests lokal mit `python3 -m unittest discover -s tests -v`. CI läuft auf den selbst gehosteten Riffwächter-Runnern mit den Labels `fruehwarnsystem` und `trusted` bei Push auf `main` oder manuell auf `main`. Der Rechenkern verwendet System-Python, der HA-Test eine isolierte Python-3.14-Umgebung über uv.
 
 ## Einrichtung im Testsystem
 
