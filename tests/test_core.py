@@ -146,3 +146,25 @@ class Core(unittest.TestCase):
         for _ in range(100):
             self.tick()
         self.assertAlmostEqual(self.s["references"]["24h"][0], 1.2)
+
+    def test_no_dose_data(self):
+        self.cfg["sources"] = []
+        row = self.tick()
+        self.assertIsNone(row["rate"])
+        self.assertTrue(row["learn_ph"])
+        self.assertIn("Versorgung unbekannt", self.s["quality"])
+
+    def test_no_plan_vote(self):
+        self.cfg["sources"] = [dict(kind="plan", key="daily", daily=1.2)]
+        for _ in range(10):
+            self.tick(use=0)
+        self.assertEqual(self.s["bio"], "Grün")
+        self.assertIn("Sollmenge", self.s["quality"])
+
+    def test_tank_uncertainty(self):
+        self.cfg["sources"] = [dict(kind="tank", key="tank", factor=16)]
+        for i in range(4):
+            self.tick(use=0, meters={"tank": 300 - i * .8})
+            if i < 3:
+                self.assertEqual(self.s["bio"], "Grün")
+        self.assertEqual(self.s["bio"], "Gelb")

@@ -35,6 +35,8 @@ def balance(sources, before, after, seconds):
     if seconds <= 0:
         raise ValueError("Ungültiges Zeitintervall")
     total, flags, seen = 0.0, [], set()
+    if not sources:
+        return None, ["Versorgung unbekannt"]
     for src in sources:
         key, kind = src["key"], src["kind"]
         if key in seen:
@@ -44,6 +46,8 @@ def balance(sources, before, after, seconds):
         if not isfinite(factor) or factor <= 0:
             raise ValueError("Ungültiger Umrechnungsfaktor")
         if kind == "plan":
+            if not isfinite(src["daily"]) or src["daily"] < 0:
+                raise ValueError("Ungültige Sollmenge")
             total += src["daily"] * seconds / DAY
             flags.append("Sollmenge")
             continue
@@ -120,7 +124,7 @@ def evaluate(state, sample, cfg):
         flags.extend(issues)
         if dose is not None and kh is not None and previous["kh"] is not None:
             rate = (previous["kh"] + dose - kh) * HOUR / span
-    base = [r for r in rows if t - r["t"] <= 28 * DAY]
+    base = [r for r in rows[-900:] if t - r["t"] <= 28 * DAY]
     kr = reference(base, "rate", phase)
     pr = reference(base, "ph", phase)
     limit = cfg.get("co2_ref", 800)
@@ -176,7 +180,8 @@ def evaluate(state, sample, cfg):
     state["bio"] = status
     clean = valid and not (low_kh or low_ph or sample.get("history")
                            or status in ("Gelb", "Rot") or previous["maintenance"])
-    row["learn_rate"] = clean and reliable
+    row["learn_rate"] = clean and reliable and not (
+        kr and abs(rate - kr[0]) > max(.1, 5 * kr[1]))
     row["learn_ph"] = clean and ph is not None and co2 is not None and not ventilation
     row["learn"] = row["learn_rate"] and row["learn_ph"]
     state["references"] = {
@@ -187,9 +192,13 @@ def evaluate(state, sample, cfg):
     state["lime"] = "Unklar"
     if reliable and pr and kr and ph is not None and co2 is not None and not ventilation and not low_kh and status == "Grün":
         state["lime"] = "Unauffällig"
-        if len(lime) >= 6 and all(r["low_ph"] and not r["low_kh"] and not r["flags"]
+        if len(lime) >= 6 and all(r["low_ph"] and not r["low_kh"] and r["rate"] is not None
                                   for r in lime[-6:]):
             state["lime"] = "Erschöpfung möglich"
+    if kr is None:
+        flags.append("KH-Referenz fehlt")
+    if pr is None:
+        flags.append("pH-Referenz fehlt")
     state["quality"] = ", ".join(dict.fromkeys(flags)) or "Gut"
     if previous and previous["t"] // DAY != t // DAY:
         day = previous["t"] // DAY
