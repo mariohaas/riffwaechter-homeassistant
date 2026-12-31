@@ -173,3 +173,55 @@ class Core(unittest.TestCase):
         src = [dict(kind="interval", key="direct")]
         self.assertEqual(balance(src, {"direct": 2}, {"direct": 2}, HOUR), (2, []))
         self.assertIsNone(balance(src, {}, {}, HOUR)[0])
+
+    def test_slow_decline(self):
+        for _ in range(48):
+            self.tick()
+        baseline = self.s["references"]["Tag"]["rate"][0]
+        for use in (.048, .046, .044, .042, .039, .038, .037):
+            self.tick(use=use)
+            self.assertEqual(self.s["bio"], "Grün")
+        row = self.tick(use=.036)
+        self.assertEqual(self.s["bio"], "Gelb")
+        self.assertFalse(row["learn_rate"])
+        self.assertAlmostEqual(self.s["references"]["Tag"]["rate"][0], baseline)
+
+    def test_trend_needs_repetition(self):
+        for _ in range(48):
+            self.tick()
+        self.tick(use=.035)
+        for _ in range(7):
+            self.tick()
+        self.assertEqual(self.s["bio"], "Grün")
+
+    def test_live_archive_without_kh(self):
+        from live import capture
+        state = {}
+        for hour in range(24 * 367):
+            point = dict(t=hour * HOUR, ph=8, co2=610, extra={"po4": .03})
+            self.assertTrue(capture(state, point, self.cfg))
+        self.assertEqual(len(state["observations"]), 8760)
+        self.assertEqual(len(state["observation_days"]), 366)
+        self.assertEqual(state["observation_days"][0]["po4"]["median"], .03)
+        self.assertNotIn("bio", state)
+
+    def test_capture_restart(self):
+        from live import capture
+        state = {}
+        capture(state, dict(t=3601, co2=500), self.cfg)
+        state = json.loads(json.dumps(state))
+        self.assertFalse(capture(state, dict(t=3650, co2=700), self.cfg))
+        self.assertEqual(state["observations"][0]["co2"], 500)
+        capture(state, dict(t=7200), {"sources": []})
+        self.assertEqual([r["config"] for r in state["observations"]], [0, 1])
+
+    def test_dashboard(self):
+        from live import dashboard
+        for _ in range(30):
+            self.tick()
+        report = dashboard(self.s["hours"])
+        self.assertEqual(report["consumption"], 1.2)
+        self.assertEqual(report["difference"], 0)
+        self.t += HOUR
+        self.tick()
+        self.assertIsNone(dashboard(self.s["hours"])["consumption"])

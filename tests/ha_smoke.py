@@ -59,3 +59,35 @@ async def test_short_preset(hass, installed_component):
     assert phase_at(history, False) == "Nacht"
     assert phase_at(history, None) == "unbekannt"
     assert phase_at([dict(r, light=True) for r in history], False) == "Tag"
+
+
+@pytest.mark.asyncio
+async def test_live_observation_without_kh(hass, installed_component, monkeypatch):
+    from types import SimpleNamespace
+    import custom_components.riffwaechter as reef
+
+    entry = SimpleNamespace(entry_id="live", data={"kh": "sensor.kh", "ph": "sensor.ph",
+        "co2": "sensor.co2", "sources": [], "time_attr": "last_measurement_utc",
+        "hourly": True})
+    monitor = reef.Monitor(hass, entry)
+    hass.states.async_set("sensor.co2", "544")
+    hass.states.async_set("sensor.ph", "8.0")
+    start = int(datetime.now(timezone.utc).timestamp()) // 3600 * 3600
+    monkeypatch.setattr(reef, "time", lambda: start)
+    await monitor.tick()
+    assert monitor.data["observations"][0]["co2"] == 544
+    assert "hours" not in monitor.data
+    monkeypatch.setattr(reef, "time", lambda: start + 44 * 60)
+    stamp = datetime.fromtimestamp(start + 44 * 60, timezone.utc).isoformat()
+    hass.states.async_set("sensor.kh", "7.5", {"last_measurement_utc": stamp})
+    hass.states.async_set("sensor.ph", "8.1", {"last_measurement_utc": stamp})
+    hass.states.async_set("sensor.co2", "1400")
+    await monitor.tick()
+    await monitor.tick()
+    assert len(monitor.data["hours"]) == 1
+    row = monitor.data["hours"][0]
+    assert (row["t"], row["co2"], row["ph"]) == (start, 544, 8.1)
+    await monitor.store.async_save(monitor.data)
+    await monitor.buffer.async_save(monitor.history)
+    restored = await reef.Monitor(hass, entry).store.async_load()
+    assert restored["observations"] == monitor.data["observations"]

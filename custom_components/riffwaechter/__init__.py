@@ -6,6 +6,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from .live import capture, dashboard
 from .core import HOUR, evaluate, number, sample_time
 
 DOMAIN = "riffwaechter"
@@ -54,6 +55,8 @@ class Monitor:
             self.data["lime"] = "Unklar"
         self.data["pause"] = max(self.data.get("pause", 0), now + 3 * HOUR)
         self.data["quality"] = "Wartung"
+        self.data["reason"] = "Lernen nach Wartung pausiert"
+        self.data["lime"] = "Unklar"
         self.save()
 
     async def tick(self, now=None):
@@ -67,10 +70,15 @@ class Monitor:
                 meters[src["key"]] = number(state.state) if state else None
         context = dict(t=t, meters=meters, light=active(self.read("light")),
                        co2=number(self.read("co2")), ph=number(self.read("ph")))
+        context["schedule"] = active(self.read("schedule"))
+        context["extra"] = {k: number(self.read(k)) for k in
+                            ("no3", "po4", "salinity", "calcium")}
         history.append(context)
-        context["phase"] = phase_at(history, active(self.read("schedule")))
+        context["phase"] = phase_at(history, context["schedule"])
         history[:] = [r for r in history if t - r["t"] <= 3 * HOUR]
         self.buffer.async_delay_save(lambda: self.history, 5)
+        if capture(data, context, cfg):
+            self.save()
         kh = self.hass.states.get(cfg["kh"])
         attr = cfg["time_attr"]
         try:
@@ -85,14 +93,18 @@ class Monitor:
                 return
             data["quality"] = "KH oder Zeitstempel fehlt bzw. veraltet"
             data["lime"] = "Unklar"
+            data["dashboard"] = {}
+            data["reason"] = "Keine aktuelle KH-Probe"
             self.save()
+            return
+        if data.get("hours") and when <= data["hours"][-1]["t"]:
             return
         close = min(history, key=lambda r: abs(r["t"] - when))
         if abs(close["t"] - when) > 90:
             close = {"phase": "unbekannt", "flags": ["Probenkontext fehlt"]}
         sample = {**close, "t": when, "kh": number(kh.state),
-                  "extra": {k: number(self.read(k)) for k in
-                            ("no3", "po4", "salinity", "calcium")}}
+                  "reported": str(stamp), "received": t,
+                  "config": len(data["configurations"]) - 1}
         # Original water pH reported by AquaWiz belongs to the same lab result.
         ph = self.hass.states.get(cfg["ph"]) if cfg.get("ph") else None
         if ph and attr != "-" and ph.attributes.get(attr) == stamp:
@@ -109,12 +121,14 @@ class Monitor:
                 else:
                     sample["meters"][src["key"]] = None
         if evaluate(data, sample, cfg):
+            data["dashboard"] = dashboard(data["hours"])
             self.save()
 
 
 async def async_setup_entry(hass, entry):
     monitor = entry.runtime_data = Monitor(hass, entry)
     monitor.data = await monitor.store.async_load() or {}
+    monitor.data.setdefault("schema", 1)
     monitor.history = await monitor.buffer.async_load() or monitor.data.pop("context", [])
     await monitor.tick()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

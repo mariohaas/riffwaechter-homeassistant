@@ -6,7 +6,7 @@ Rein lesende Frühwarnung für Meerwasseraquarien. Entwicklungsstand, noch keine
 
 1. Zeitlich eindeutige Proben, quellengetrennte KH-Bilanz und robuste Referenzen. Kein biologischer Stufenwechsel durch eine einzelne Probe. Wiederkehrende Abweichungen innerhalb von 72 Stunden erkennen, sofern Daten und Referenzen ausreichen.
 2. HA-Einrichtung, persistenter Zustand und getrennte Anzeigen für Biologie, Datenqualität und Atemkalk. Neustart und Datenlücken dürfen keine neuen Proben erzeugen.
-3. Installation prüfen und historische Problemphasen im Beobachtungsmodus auswerten. Problemdaten vom Lernen ausschließen. Benachrichtigungen erst nach Validierung.
+3. Ab der Einrichtung im Beobachtungsmodus lernen. Es ist kein Import erforderlich. Benachrichtigungen erst nach Live-Validierung.
 
 Tests lokal mit `python3 -m unittest discover -s tests -v`. CI läuft auf den selbst gehosteten Riffwächter-Runnern mit den Labels `fruehwarnsystem` und `trusted` bei Push auf `main` oder manuell auf `main`. Der Rechenkern verwendet System-Python, der HA-Test eine isolierte Python-3.14-Umgebung über uv.
 
@@ -26,4 +26,14 @@ Den Ordner `custom_components/riffwaechter` vollständig in `config/custom_compo
 
 Der Rechenkern erwartet Stundenproben mit 45 bis 75 Minuten Abstand. Referenzen verwenden Median und mediane absolute Abweichung der letzten 28 Tage. Die Startwerte (mindestens sechs passende Intervalle, 40 % Verbrauchsrückgang und 0,12 pH-Abweichung) sind unvalidierte Heuristiken. Rot oder Gelb braucht mehrere auffällige Verbrauchsintervalle. Die Ampel kann bei fehlenden Werten ihren alten Zustand behalten. Deshalb immer die Datenqualität mitlesen. Eine mögliche Atemkalkerschöpfung ist eine Hypothese ohne Restlaufzeit. Dosiermuster sind Schätzungen aus Stundenwerten.
 
-`python3 scripts/replay.py datei.csv` prüft einen täglichen AquaWiz-Export auf Zeitfolge und Ausschluss vom Lernen. Der Test weist keine Alarmempfindlichkeit nach. Für eine zeitliche Validierung werden synchronisierte Stundenproben, Versorgung, Licht, Raum-CO₂ und Wartungszeitpunkte benötigt.
+## Live-Beobachtung ab 0.1.0-alpha.1
+
+Ab dem ersten Start speichert die Integration pro UTC-Stunde den ersten verfügbaren Kontext separat von den KH-Proben. Bei Ausfall der KH-Quelle läuft diese Aufzeichnung weiter. Fehlende Stunden werden nicht aufgefüllt. Der Kontext enthält die zugeordneten Messwerte, Zählerstände, Licht und Zeitplan. Messwerte und Konfiguration bleiben lokal im HA-Speicher. Bei Updates denselben Konfigurationseintrag behalten und vorab ein vollständiges HA-Backup erstellen. Eine Neueinrichtung erzeugt eine neue Speicherkennung.
+
+- **Gespeicherte Stunden** zählt die lokalen Beobachtungen der letzten 365 Tage. Das Attribut `kh_proben` zählt separat die erfassten KH-Proben. Die Tagesstatistiken bleiben ohne zeitliche Löschfrist erhalten.
+- **Bilanzierte Stunden** zeigt die Zahl auswertbarer Intervalle unter den letzten 24 Proben. Der 24-h-Verbrauch bleibt bei Lücken und Zählerresets unbekannt. Ein täglich zurückgesetzter Zähler kann diese Anzeige dauerhaft einschränken.
+- **Erwarteter KH-Verbrauch** summiert die jeweiligen Referenzen derselben 24 Stunden. Die Abweichung wird nur bei positiver, vollständiger Referenz angezeigt.
+- **Bewertungshinweis** erläutert die letzte Einschätzung. Ein allmählicher Rückgang kann Gelb auslösen, wenn vier der letzten sechs Intervalle (bei Schätzungen fünf) unter einer mindestens einen Tag alten Referenz liegen. Dafür werden mindestens zwölf passende ältere Intervalle benötigt. Diese Schwellen müssen sich im Betrieb erst bewähren.
+- **pH-Abweichung** vergleicht den Probenwert mit dem erwarteten pH der Lichtphase. Bei unzureichenden Vergleichsdaten entfällt die CO₂-Korrektur.
+
+Der Betrieb ist rein beobachtend. Ein grüner Zustand ist keine Garantie für ein gesundes Becken. Bei Neustarts oder Wartung können zunächst Referenzen und Bilanzen fehlen.

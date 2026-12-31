@@ -162,16 +162,29 @@ def evaluate(state, sample, cfg):
                   kr[0] - rate > max(cfg.get("kh_drop", .4) * kr[0], 3 * kr[1], .025 if estimated else .01))
     low_ph = bool(valid and pr and ph is not None and co2 is not None
                   and not ventilation and expected - ph > max(cfg.get("ph_drop", .12), 3 * pr[1]))
-    row = dict(t=t, phase=phase, kh=kh, ph=ph, co2=co2, rate=rate, dose=dose,
+    # Compare against an older baseline so slow changes do not immediately
+    # become normal. A complete window needs several separate weak intervals.
+    old = reference([r for r in base if t - r["t"] >= DAY], "rate", phase, 12)
+    weak = bool(reliable and old and old[0] > 0 and
+                old[0] - rate > max(old[0] * cfg.get("kh_drop", .4) / 2,
+                                    2 * old[1], .015 if estimated else .005))
+    row = dict(t=t, weak=weak, expected=kr[0] if kr else None,
+               reported=sample.get("reported"), received=sample.get("received"),
+               config=sample.get("config"), light=sample.get("light"),
+               schedule=sample.get("schedule"),
+               ph_delta=round(ph - expected, 3) if ph is not None and expected is not None else None, phase=phase, kh=kh, ph=ph, co2=co2, rate=rate, dose=dose,
                meters=sample.get("meters", {}), maintenance=maintenance, flags=flags,
                low_kh=low_kh, low_ph=low_ph, ventilation=bool(ventilation),
                learn=False, extra=sample.get("extra", {}))
     rows.append(row)
     recent = [r for r in rows[-12:] if t - r["t"] < 12 * HOUR]
+    trend = bool(weak and len(recent) >= 6 and
+                 all(r.get("rate") is not None and not r["maintenance"] for r in recent[-6:])
+                 and sum(r.get("weak", False) for r in recent[-6:]) >= (5 if estimated else 4))
     votes = sum(r["low_kh"] for r in recent)
     recurring = sum(r["low_kh"] and 20 * HOUR <= t - r["t"] < 72 * HOUR
                     and r["phase"] == phase for r in base)
-    row["ok"] = reliable and not (low_kh or low_ph)
+    row["ok"] = reliable and not (low_kh or low_ph or weak)
     combined = sum(r["low_kh"] and r["low_ph"] for r in recent)
     status = state.get("bio", "Lernphase")
     if reliable and kr:
@@ -179,11 +192,33 @@ def evaluate(state, sample, cfg):
             status = "Rot"
         elif low_kh and (votes >= (3 if estimated else 2) or recurring >= (2 if estimated else 1)) and status != "Rot":
             status = "Gelb"
+        elif trend and status != "Rot":
+            status = "Gelb"
         elif len(recent) >= 3 and all(r["ok"]
                                        for r in recent[-3:]):
             status = "Grün"
     state["bio"] = status
-    clean = valid and not (low_kh or low_ph or sample.get("history")
+    if maintenance:
+        reason = "Wartung"
+    elif not reliable:
+        reason = "KH-Bilanz eingeschränkt"
+    elif kr is None:
+        reason = "KH-Referenz wird aufgebaut"
+    elif low_kh:
+        reason = "KH-Verbrauch unter Referenz"
+    elif trend or weak:
+        reason = "KH-Verbrauch rückläufig" if trend else "Rückgang noch unbestätigt"
+    elif ventilation:
+        reason = "Raum-CO₂ beeinflusst die pH-Bewertung"
+    elif low_ph:
+        reason = "pH unter Referenz"
+    elif status in ("Gelb", "Rot"):
+        reason = "Erholung noch unbestätigt"
+    else:
+        reason = "Keine bestätigte Abweichung"
+    state["reason"] = reason
+    row.update(reason=reason, bio=status)
+    clean = valid and not (weak or low_kh or low_ph or sample.get("history")
                            or status in ("Gelb", "Rot") or previous["maintenance"])
     row["learn_rate"] = clean and reliable and not (
         kr and abs(rate - kr[0]) > max(.1, 5 * kr[1]))
@@ -200,6 +235,7 @@ def evaluate(state, sample, cfg):
         if len(lime) >= 6 and all(r["low_ph"] and not r["low_kh"] and r["rate"] is not None
                                   for r in lime[-6:]):
             state["lime"] = "Erschöpfung möglich"
+    row["lime"] = state["lime"]
     if kr is None:
         flags.append("KH-Referenz fehlt")
     if pr is None:
@@ -209,7 +245,12 @@ def evaluate(state, sample, cfg):
         day = previous["t"] // DAY
         group = [r for r in rows[-26:] if r["t"] // DAY == day]
         rates = [r["rate"] for r in group if r["rate"] is not None]
-        state.setdefault("days", []).append(dict(day=day, count=len(rates),
+        stats = {}
+        for key in ("kh", "ph", "co2"):
+            values = [r[key] for r in group if r[key] is not None]
+            if values:
+                stats[key] = [min(values), median(values), max(values)]
+        state.setdefault("days", []).append(dict(day=day, count=len(rates), stats=stats,
             kh=sum(rates) if len(rates) == 24 else None,
             doses=[r["dose"] for r in group], learn=len(group) == 24 and all(r["learn_rate"] for r in group)))
         state["pattern"] = pattern([d["doses"] for d in state["days"][-7:]])
