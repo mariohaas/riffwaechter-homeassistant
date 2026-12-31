@@ -1,0 +1,31 @@
+name: Self-hosted runner smoke test
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  smoke:
+    if: github.repository == 'mariohaas/riffwaechter-homeassistant' && github.ref == 'refs/heads/main' && github.actor == 'mariohaas'
+    name: Test ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [fruehwarnsystem-01, fruehwarnsystem-02]
+    runs-on: [self-hosted, linux, x64, fruehwarnsystem, trusted, "${{ matrix.runner }}"]
+    timeout-minutes: 3
+    steps:
+      - name: Verify runner identity and execution
+        shell: bash
+        env:
+          EXPECTED_RUNNER: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = "$EXPECTED_RUNNER"
+          test "$(id -un)" = "runner-$EXPECTED_RUNNER"
+          test "$(id -u)" -ne 0
+          test "$(uname -m)" = x86_64
+          command -v git >/dev/null
+          command -v python3 >/dev/null
+          echo "Runner $RUNNER_NAME: smoke test passed."
