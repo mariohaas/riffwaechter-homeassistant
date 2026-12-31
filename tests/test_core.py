@@ -239,3 +239,40 @@ class SwitchTests(unittest.TestCase):
         self.assertIsNone(b["dose"])
         self.assertIsNone(b["rate"])
         self.assertAlmostEqual(c["dose"], .1)
+
+
+class AquaDeltaTests(unittest.TestCase):
+    def setUp(self):
+        self.state = {}
+        self.cfg = {"sources": [{"key": "pump", "kind": "dkh"}]}
+        for _ in range(43):
+            self.tick(-.302)
+
+    def tick(self, change, source="tank", phase="Tag", dose=.05):
+        t = (len(self.state.get("hours", [])) + 1) * HOUR
+        meter = self.state["hours"][-1]["meters"]["pump"] if "hours" in self.state else 0
+        evaluate(self.state, dict(t=t, kh=8, ph=8, co2=550, meters={"pump": meter+dose},
+                 aw_delta=change, aw_source=source, phase=phase), self.cfg)
+        return self.state["hours"][-1]
+
+    def test_signed_delta_independent_of_ph(self):
+        self.assertFalse(self.tick(-.2)["aw_low"])
+        self.assertTrue(self.tick(-.4)["aw_low"])
+        self.assertFalse(self.tick(-.4)["aw_confirmed"])
+        row = self.tick(-.4)
+        self.assertTrue(row["aw_confirmed"])
+        self.assertEqual(row["ph_delta"], 0)
+        self.assertEqual(row["bio"], "Grün")
+        self.assertEqual(row["aw_reference"], -.302)
+
+    def test_separate_sources_and_phases(self):
+        self.assertIsNone(self.tick(-.4, "other")["aw_reference"])
+        self.assertIsNone(self.tick(-.4, phase="Nacht")["aw_reference"])
+        self.assertFalse(self.tick(None)["aw_low"])
+
+    def test_combined_warning(self):
+        self.tick(-.4, dose=.035)
+        self.assertEqual(self.tick(-.4, dose=.035)["bio"], "Grün")
+        row = self.tick(-.4, dose=.035)
+        self.assertEqual(row["bio"], "Gelb")
+        self.assertIn("AquaWiz", row["reason"])

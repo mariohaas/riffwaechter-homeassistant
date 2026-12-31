@@ -239,7 +239,7 @@ async def test_device_upgrade_and_isolation(hass, installed_component):
         before = {}
         for attempt in range(2):
             entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-            assert len(entities) == 24
+            assert len(entities) == 25
             assert {e.device_id for e in entities} == {device.id}
             current = {e.unique_id: e.entity_id for e in entities}
             assert legacy.items() <= current.items()
@@ -252,3 +252,32 @@ async def test_device_upgrade_and_isolation(hass, installed_component):
             assert await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_aquawiz_pair(hass, installed_component):
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from custom_components.riffwaechter.aquawiz import paired_delta
+
+    reg = er.async_get(hass)
+    entry = MockConfigEntry(domain="aquawiz")
+    entry.add_to_hass(hass)
+    stamp = {"last_measurement_utc": "2026-12-31T17:32:13+00:00"}
+
+    def publish(key, value, attrs, tank="tank"):
+        entity = reg.async_get_or_create("sensor", "aquawiz", tank + "_" + key,
+            config_entry=entry, suggested_object_id="renamed_" + tank + key)
+        hass.states.async_set(entity.entity_id, value, attrs)
+        return hass.states.get(entity.entity_id)
+
+    kh = publish("alkalinity", "7.8", stamp)
+    publish("ph", "7.986", stamp)
+    publish("ph_o", "8.288", stamp, "other")
+    assert "aw_delta" not in paired_delta(hass, kh)
+    publish("ph_o", "8.288", {"last_measurement_utc": "2026-12-31T16:32:13+00:00"})
+    assert "aw_delta" not in paired_delta(hass, kh)
+    publish("ph_o", "8.288", stamp)
+    assert paired_delta(hass, kh)["aw_delta"] == -.302
+    publish("delta_ph", "-0.400", {**stamp, "ph": 7.9, "ph_o": 8.3})
+    assert paired_delta(hass, kh)["aw_delta"] == -.4

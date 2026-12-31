@@ -94,6 +94,27 @@ def reference(rows, key, phase=None, minimum=6):
     return center, median(abs(x - center) for x in values)
 
 
+def aqua_signal(base, sample, valid):
+    """Signed pH minus pH(O). Only compare measurements of the same instrument."""
+    source = sample.get("aw_source")
+    delta = number(sample.get("aw_delta"))
+    phase = sample.get("phase")
+    comparable = bool(source and valid and delta is not None and phase in ("Tag", "Nacht")
+                      and not sample.get("history"))
+    history = [r for r in base if source and r.get("aw_source") == source
+               and r["phase"] == phase]
+    ref = reference(history, "aw_delta", phase, 12)
+    low = bool(comparable and ref and ref[0] - delta > max(.03, 3 * ref[1]))
+    window = base[-3:]
+    confirmed = bool(low and sum(
+        r.get("aw_source") == source and r["phase"] == phase and r.get("aw_low", False)
+        and sample["t"] - r["t"] <= 4 * HOUR for r in window
+    ) >= 2)
+    return dict(aw_delta=delta, aw_source=source, aw_ph=sample.get("aw_ph"),
+                aw_ph_o=sample.get("aw_ph_o"), aw_reference=ref[0] if ref else None,
+                aw_low=low, aw_confirmed=confirmed, learn_aw_delta=comparable and not low)
+
+
 def evaluate(state, sample, cfg):
     """Mutate JSON state once per distinct sample. No wall-clock polling votes."""
     t = sample["t"]
@@ -179,6 +200,7 @@ def evaluate(state, sample, cfg):
                meters=sample.get("meters", {}), maintenance=maintenance, flags=flags,
                low_kh=low_kh, low_ph=low_ph, ventilation=bool(ventilation),
                learn=False, extra=sample.get("extra", {}))
+    row.update(aqua_signal(base, sample, valid))
     rows.append(row)
     recent = [r for r in rows[-12:] if t - r["t"] < 12 * HOUR]
     trend = bool(weak and len(recent) >= 6 and
@@ -187,7 +209,10 @@ def evaluate(state, sample, cfg):
     votes = sum(r["low_kh"] for r in recent)
     recurring = sum(r["low_kh"] and 20 * HOUR <= t - r["t"] < 72 * HOUR
                     and r["phase"] == phase for r in base)
-    row["ok"] = reliable and not (low_kh or low_ph or weak)
+    delta_alert = (row["aw_confirmed"] and (low_kh or weak) and any(
+        r.get("aw_source") == row["aw_source"] and r["phase"] == phase
+        and (r["low_kh"] or r.get("weak")) for r in recent[-4:-1]))
+    row["ok"] = reliable and not (low_kh or low_ph or weak or row["aw_confirmed"])
     combined = sum(r["low_kh"] and r["low_ph"] for r in recent)
     status = state.get("bio", "Lernphase")
     if reliable and kr:
@@ -195,7 +220,7 @@ def evaluate(state, sample, cfg):
             status = "Rot"
         elif low_kh and (votes >= (3 if estimated else 2) or recurring >= (2 if estimated else 1)) and status != "Rot":
             status = "Gelb"
-        elif trend and status != "Rot":
+        elif (trend or delta_alert) and status != "Rot":
             status = "Gelb"
         elif len(recent) >= 3 and all(r["ok"]
                                        for r in recent[-3:]):
@@ -207,10 +232,14 @@ def evaluate(state, sample, cfg):
         reason = "KH-Bilanz eingeschränkt"
     elif kr is None:
         reason = "KH-Referenz wird aufgebaut"
+    elif delta_alert and status != "Rot":
+        reason = "AquaWiz-ΔpH und KH-Verbrauch rückläufig"
     elif low_kh:
         reason = "KH-Verbrauch unter Referenz"
     elif trend or weak:
         reason = "KH-Verbrauch rückläufig" if trend else "Rückgang noch unbestätigt"
+    elif row["aw_confirmed"] and status not in ("Gelb", "Rot"):
+        reason = "AquaWiz-ΔpH wiederholt unter Referenz"
     elif ventilation:
         reason = "Raum-CO₂ beeinflusst die pH-Bewertung"
     elif low_ph:

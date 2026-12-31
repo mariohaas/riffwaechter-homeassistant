@@ -7,6 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
 
 from .night import update_night
+from .aquawiz import paired_delta
 
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -180,6 +181,7 @@ class Monitor:
         sample = {**close, "t": when, "kh": number(kh.state),
                   "reported": str(stamp), "received": t,
                   "config": len(data["configurations"]) - 1}
+        sample.update(paired_delta(self.hass, kh))
         # Original water pH reported by AquaWiz belongs to the same lab result.
         ph = self.hass.states.get(cfg["ph"]) if cfg.get("ph") else None
         if ph and attr != "-" and ph.attributes.get(attr) == stamp:

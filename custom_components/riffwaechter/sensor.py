@@ -4,7 +4,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from . import tank_device
 
 
-UNITS = {"consumption": "dKH", "expected": "dKH", "difference": "%",
+UNITS = {"aw_delta": "pH", "consumption": "dKH", "expected": "dKH", "difference": "%",
          "coverage": "h", "ph_delta": "pH", "observations": None}
 
 
@@ -38,6 +38,7 @@ def night_value(data, key):
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(Status(entry, key, label) for key, label in {
         **{"night_" + k: label for k, label in NIGHT.items()},
+        "aw_delta": "AquaWiz ΔpH",
         "bio": "Biologische Ampel", "quality": "Datenqualität", "lime": "Atemkalk",
         "pattern": "Dosiermuster", "reason": "Bewertungshinweis",
         "consumption": "KH-Verbrauch 24 h", "expected": "Erwarteter KH-Verbrauch 24 h",
@@ -63,6 +64,9 @@ class Status(SensorEntity):
     @property
     def native_value(self):
         data = self.monitor.data
+        if self.key == "aw_delta":
+            last = (data.get("hours") or [{}])[-1]
+            return None if data.get("kh_error") else last.get("aw_delta")
         if self.key.startswith("night_"):
             return night_value(data, self.key[6:])
         night = data.get("night", {})
@@ -77,6 +81,12 @@ class Status(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "aw_delta":
+            last = (self.monitor.data.get("hours") or [{}])[-1]
+            return {"probe_unix": last.get("t"), "phase": last.get("phase"),
+                    "ph": last.get("aw_ph"), "ph_o": last.get("aw_ph_o"),
+                    "referenz": last.get("aw_reference"),
+                    "wiederholt_niedrig": last.get("aw_confirmed", False)}
         if self.key == "quality":
             cfg = self.monitor.cfg
             kh = self.hass.states.get(cfg["kh"])

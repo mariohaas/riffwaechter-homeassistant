@@ -56,3 +56,11 @@ Der Riffwächter vergleicht die erste Nachtprobe mit der ersten Tagprobe und bil
 Unter **Einstellungen → Geräte & Dienste → Riffwächter → Zahnrad** erscheinen die bisherigen Sensorzuordnungen, das Zeitattribut, die Probenzeit, das Volumen, die Schwellenwerte und die Ziel-KH. Optionale Sensoren können geleert werden. Unter **KH-Versorgung oder speichern** einen Dosierweg auswählen oder neu hinzufügen. Nach der Bearbeitung erscheint wieder das Hauptformular. Erst **Einstellungen speichern** übernimmt alle Änderungen und lädt den Eintrag neu. Abbrechen verwirft den Entwurf.
 
 Der Lernstand bleibt erhalten. Bei einem Wechsel von Messquellen, Dosierbilanz, Beckenvolumen oder Probenzeit wartet die Integration auf die nächste neue Probe und überspringt das übergreifende Bilanzintervall. Für ein tatsächlich neues Becken gibt es den separaten Reset.
+
+## AquaWiz ΔpH ab 0.1.0-alpha.6
+
+Der Sensor **Riffwächter AquaWiz ΔpH** zeigt pH minus pH(O) mit Vorzeichen. Von −0,302 auf −0,400 sinkt der Wert. Die bisherige **pH-Abweichung** vergleicht weiterhin den Originalwasser-pH mit seinem Erwartungswert.
+
+Die konfigurierte KH-Entität muss direkt von AquaWiz kommen. Die Zuordnung läuft über den Integrationseintrag und die Gerätekennung. Der Riffwächter nutzt die beiden Rohwerte des AquaWiz-ΔpH-Sensors oder die einzelnen AquaWiz-Sensoren mit exakt demselben Messzeitstempel wie die KH. Fehlt ein passendes Paar, bleibt ΔpH unbekannt. Die übrigen Auswertungen laufen weiter.
+
+Die Referenz ist der Median aus mindestens zwölf verwertbaren früheren Paaren derselben Lichtphase innerhalb von 28 Tagen. Ein Rückgang muss größer als 0,03 pH und größer als die dreifache mediane absolute Abweichung sein. Drei auffällige Werte unter den letzten vier Proben einschließlich der aktuellen innerhalb von vier Stunden bestätigen den Hinweis. Für eine zusätzliche gelbe Warnung muss außerdem der KH-Verbrauch aktuell und bei mindestens einer weiteren der vier Proben auffällig sein. ΔpH allein löst keine Eskalation aus. Diese Schwellen sind vorläufige Heuristiken. Die Attribute zeigen Rohwerte, Referenz, Phase, Probenzeit und Bestätigung.
