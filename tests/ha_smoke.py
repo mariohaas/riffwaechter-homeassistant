@@ -1,14 +1,25 @@
 """Integration smoke test against Home Assistant Core in a temporary config."""
 from datetime import datetime, timezone
 
+from pathlib import Path
+
 import pytest
 from homeassistant.setup import async_setup_component
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 
 
+@pytest.fixture
+def installed_component(hass, enable_custom_integrations, monkeypatch):
+    """Expose the checkout under the temporary HA custom_components package."""
+    import custom_components
+    root = Path(__file__).resolve().parents[1] / "custom_components"
+    assert (root / "riffwaechter" / "manifest.json").is_file()
+    monkeypatch.setattr(custom_components, "__path__", [str(root), *custom_components.__path__])
+
+
 @pytest.mark.asyncio
-async def test_setup_reload(hass, enable_custom_integrations):
+async def test_setup_reload(hass, installed_component):
     assert await async_setup_component(
         hass, "homeassistant", {})
     hass.states.async_set("sensor.reef_kh", "8.0", {
@@ -42,7 +53,7 @@ async def test_setup_reload(hass, enable_custom_integrations):
 
 
 @pytest.mark.asyncio
-async def test_short_preset(hass, enable_custom_integrations):
+async def test_short_preset(hass, installed_component):
     from custom_components.riffwaechter import phase_at
     history = [{"t": i * 60, "light": i >= 12} for i in range(16)]
     assert phase_at(history, False) == "Nacht"
