@@ -83,7 +83,14 @@ class Status(SensorEntity):
     def extra_state_attributes(self):
         if self.key == "aw_delta":
             last = (self.monitor.data.get("hours") or [{}])[-1]
+            ref, value = last.get("aw_reference"), last.get("aw_delta")
             return {"probe_unix": last.get("t"), "phase": last.get("phase"),
+                    "orientierungswert": -0.30,
+                    "probenstunde_lokal": last.get("aw_hour"),
+                    "vergleichstage": last.get("aw_days", 0),
+                    "untergrenze": last.get("aw_limit"),
+                    "abweichung": round(value - ref, 4)
+                    if value is not None and ref is not None else None,
                     "ph": last.get("aw_ph"), "ph_o": last.get("aw_ph_o"),
                     "referenz": last.get("aw_reference"),
                     "wiederholt_niedrig": last.get("aw_confirmed", False)}

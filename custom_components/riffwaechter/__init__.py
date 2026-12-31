@@ -182,6 +182,7 @@ class Monitor:
                   "reported": str(stamp), "received": t,
                   "config": len(data["configurations"]) - 1}
         sample.update(paired_delta(self.hass, kh))
+        sample['time_zone'] = self.hass.config.time_zone
         # Original water pH reported by AquaWiz belongs to the same lab result.
         ph = self.hass.states.get(cfg["ph"]) if cfg.get("ph") else None
         if ph and attr != "-" and ph.attributes.get(attr) == stamp:

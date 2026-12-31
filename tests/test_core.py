@@ -245,7 +245,7 @@ class AquaDeltaTests(unittest.TestCase):
     def setUp(self):
         self.state = {}
         self.cfg = {"sources": [{"key": "pump", "kind": "dkh"}]}
-        for _ in range(43):
+        for _ in range(97):
             self.tick(-.302)
 
     def tick(self, change, source="tank", phase="Tag", dose=.05):
@@ -276,3 +276,40 @@ class AquaDeltaTests(unittest.TestCase):
         row = self.tick(-.4, dose=.035)
         self.assertEqual(row["bio"], "Gelb")
         self.assertIn("AquaWiz", row["reason"])
+
+    def test_evening_low_is_normal_but_same_value_in_morning_is_not(self):
+        self.state = {}
+        for hour in range(1, 24 * 4 + 1):
+            self.tick(-.40 if hour % 24 >= 18 else -.30)
+        for _ in range(6):
+            row = self.tick(-.30)
+        morning = self.tick(-.40)
+        self.assertEqual(morning["aw_reference"], -.30)
+        self.assertTrue(morning["aw_low"])
+        for _ in range(10):
+            self.tick(-.30)
+        evening = self.tick(-.40)
+        self.assertEqual(evening["aw_reference"], -.40)
+        self.assertFalse(evening["aw_low"])
+        self.assertEqual(evening["aw_days"], 4)
+
+    def test_local_hour_dst_and_warmup(self):
+        from core import aqua_signal
+        from datetime import datetime
+        def stamp(iso):
+            return int(datetime.fromisoformat(iso).timestamp())
+        base = [dict(phase="Nacht", aw_source="a", learn_aw_delta=True, aw_delta=-.38,
+                     t=stamp(s)) for s in ("2026-10-24T02:00:00+02:00",
+                                           "2026-10-25T02:00:00+02:00",
+                                           "2026-10-25T02:00:00+01:00")]
+        sample = dict(t=stamp("2026-10-27T02:00:00+01:00"), phase="Nacht",
+                      time_zone="Europe/Berlin", aw_source="a", aw_delta=-.49)
+        cold = aqua_signal(base, sample, True)
+        self.assertEqual(cold["aw_days"], 2)
+        self.assertIsNone(cold["aw_reference"])
+        self.assertFalse(cold["aw_low"])
+        base.append(dict(base[-1], t=stamp("2026-10-26T02:00:00+01:00")))
+        result = aqua_signal(base, sample, True)
+        self.assertEqual(result["aw_hour"], 2)
+        self.assertEqual(result["aw_days"], 3)
+        self.assertTrue(result["aw_low"])

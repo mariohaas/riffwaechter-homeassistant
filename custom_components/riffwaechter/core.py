@@ -103,15 +103,32 @@ def aqua_signal(base, sample, valid):
                       and not sample.get("history"))
     history = [r for r in base if source and r.get("aw_source") == source
                and r["phase"] == phase]
-    ref = reference(history, "aw_delta", phase, 12)
-    low = bool(comparable and ref and ref[0] - delta > max(.03, 3 * ref[1]))
+    # Match the local sampling hour, not the time the result arrived.
+    # Repeated DST hours contribute only one daily median.
+    tz = ZoneInfo(sample.get("time_zone", "UTC"))
+    now = datetime.fromtimestamp(sample["t"], tz)
+    daily = {}
+    for r in history:
+        if not r.get("learn_aw_delta") or r.get("aw_delta") is None:
+            continue
+        dt = datetime.fromtimestamp(r["t"], tz)
+        if dt.hour == now.hour and dt.date() < now.date():
+            daily.setdefault(dt.date(), []).append(r["aw_delta"])
+    values = [median(v) for v in daily.values()]
+    center = median(values) if len(values) >= 3 else None
+    limit = None
+    if center is not None:
+        spread = median(abs(v - center) for v in values)
+        limit = round(center - max(.03, 3 * spread), 5)
+    low = bool(comparable and limit is not None and delta < limit)
     window = base[-3:]
     confirmed = bool(low and sum(
-        r.get("aw_source") == source and r["phase"] == phase and r.get("aw_low", False)
+        r.get("aw_source") == source and r["phase"] == phase and r.get("aw_hour") is not None and r.get("aw_low", False)
         and sample["t"] - r["t"] <= 4 * HOUR for r in window
     ) >= 2)
     return dict(aw_delta=delta, aw_source=source, aw_ph=sample.get("aw_ph"),
-                aw_ph_o=sample.get("aw_ph_o"), aw_reference=ref[0] if ref else None,
+                aw_ph_o=sample.get("aw_ph_o"), aw_reference=center,
+                aw_hour=now.hour, aw_days=len(values), aw_limit=limit,
                 aw_low=low, aw_confirmed=confirmed, learn_aw_delta=comparable and not low)
 
 
