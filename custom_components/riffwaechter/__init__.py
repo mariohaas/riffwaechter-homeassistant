@@ -141,7 +141,7 @@ class Monitor:
             data["reason"] = "Keine aktuelle KH-Probe"
             self.save()
             return
-        if when <= data.get("reset_at", -1):
+        if when <= max(data.get("reset_at", -1), cfg.get("inputs_since", -1)):
             return
         if data.get("hours") and when <= data["hours"][-1]["t"]:
             return
@@ -185,6 +185,17 @@ async def async_setup_entry(hass, entry):
     monitor.history = await monitor.buffer.async_load() or monitor.data.pop("context", [])
     if "reset_at" in monitor.data:
         monitor.history = [r for r in monitor.history if r["t"] > monitor.data["reset_at"]]
+    cutoff = entry.data.get("inputs_since", -1)
+    if cutoff >= 0:
+        monitor.history = [r for r in monitor.history if r["t"] > cutoff]
+        if monitor.data.get("inputs_since") != cutoff:
+            monitor.data["inputs_since"] = cutoff
+            monitor.data["quality"] = "Sensorwechsel – warte auf neue Probe"
+            monitor.data["dashboard"] = {}
+            monitor.data.get("night", {}).pop("forecast", None)
+            monitor.data.setdefault("configurations", []).append(
+                {"from": cutoff, "values": dict(entry.data)})
+            monitor.save()
     await monitor.tick()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_track_time_interval(hass, monitor.tick, timedelta(minutes=1)))

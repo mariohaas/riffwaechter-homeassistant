@@ -225,3 +225,17 @@ class Core(unittest.TestCase):
         self.t += HOUR
         self.tick()
         self.assertIsNone(dashboard(self.s["hours"])["consumption"])
+
+
+class SwitchTests(unittest.TestCase):
+    def test_ignore_crossing_interval_only(self):
+        state = {}
+        cfg = {"sources": [{"kind": "dkh", "key": "pump"}], "inputs_since": HOUR+100}
+        for t, reading in [(1, 0), (2, 20), (3, 20.1)]:
+            evaluate(state, dict(t=t*HOUR, phase="Tag", kh=8, ph=8, co2=550,
+                                 meters={"pump": reading}), cfg)
+        a, b, c = state["hours"]
+        self.assertIn("Sensorwechsel", b["flags"])
+        self.assertIsNone(b["dose"])
+        self.assertIsNone(b["rate"])
+        self.assertAlmostEqual(c["dose"], .1)

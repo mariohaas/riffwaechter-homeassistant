@@ -11,6 +11,8 @@ def period(rows):
     if len(rows) < 5 or any(r["kh"] is None or r["maintenance"] or
                            "Probenkontext fehlt" in r["flags"] for r in rows):
         return None
+    if any("Sensorwechsel" in r["flags"] for r in rows[1:]):
+        return None
     if any(not 2700 <= b["t"] - a["t"] <= 4500 for a, b in zip(rows, rows[1:])):
         return None
     start, end = rows[0], rows[-1]

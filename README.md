@@ -50,3 +50,9 @@ Der Riffwächter vergleicht die erste Nachtprobe mit der ersten Tagprobe und bil
 - Unter **Konfigurieren** lässt sich ein Ziel-KH-Sensor zuordnen. Für einen Sensor mit der Endung `_aquawiz_kh` wird sonst automatisch der gleichnamige Sensor mit der Endung `_aquawiz_target_kh` verwendet.
 
 **Alles verlernen / Becken neu starten** muss zweimal innerhalb von 30 Sekunden gedrückt werden. Dabei gehen alle internen Beobachtungen, Referenzen, Phasenpuffer, Wartungsereignisse und Bewertungen dieses Eintrags verloren. Die Einrichtung und der HA-Recorder bleiben erhalten. Die erste neue KH-Probe muss nach dem Reset entnommen worden sein. Ein gewöhnlicher HA-Neustart erhält den Lernstand.
+
+## Einstellungen ändern ab 0.1.0-alpha.3
+
+Unter **Einstellungen → Geräte & Dienste → Riffwächter → Zahnrad** erscheinen die bisherigen Sensorzuordnungen, das Zeitattribut, die Probenzeit, das Volumen, die Schwellenwerte und die Ziel-KH. Optionale Sensoren können geleert werden. Unter **KH-Versorgung oder speichern** einen Dosierweg auswählen oder neu hinzufügen. Nach der Bearbeitung erscheint wieder das Hauptformular. Erst **Einstellungen speichern** übernimmt alle Änderungen und lädt den Eintrag neu. Abbrechen verwirft den Entwurf.
+
+Der Lernstand bleibt erhalten. Bei einem Wechsel von Messquellen, Dosierbilanz, Beckenvolumen oder Probenzeit wartet die Integration auf die nächste neue Probe und überspringt das übergreifende Bilanzintervall. Für ein tatsächlich neues Becken gibt es den separaten Reset.

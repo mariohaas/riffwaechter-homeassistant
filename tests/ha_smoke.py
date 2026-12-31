@@ -121,3 +121,51 @@ async def test_reset_requires_confirmation(hass, installed_component, monkeypatc
     assert "hours" not in monitor.data
     await monitor.store.async_save(monitor.data)
     await monitor.buffer.async_save(monitor.history)
+
+
+@pytest.mark.asyncio
+async def test_full_options(hass, installed_component):
+    """Edit a sensor and one pump, preserve the entry and the other pump."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    base = {"kh": "sensor.kh", "ph": "sensor.ph", "co2": "sensor.co2",
+            "time_attr": "last_measurement_utc", "hourly": True, "volume": 80,
+            "co2_ref": 750, "co2_high": 1150, "kh_drop": .35, "ph_drop": .1}
+    def pump(name):
+        return {"name": name, "entity": "sensor." + name, "key": "sensor." + name,
+                "kind": "ml", "factor": 16, "daily": 0}
+    entry = MockConfigEntry(domain="riffwaechter", unique_id=base["kh"],
+        data={**base, "sources": [pump("first"), pump("second")]},
+        options={"target": "sensor.target"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    monitor = entry.runtime_data
+    monitor.data["night"] = {"consuming_since": 1}
+    flow = hass.config_entries.options
+    result = await flow.async_init(entry.entry_id)
+    fields = {str(k): k for k in result["data_schema"].schema}
+    assert "add" not in fields
+    assert fields["ph"].description["suggested_value"] == "sensor.ph"
+    assert fields["target"].description["suggested_value"] == "sensor.target"
+    assert fields["co2_ref"].description["suggested_value"] == 750
+    changed = {**base, "kh": "sensor.new_kh", "ph": "sensor.new_ph", "target": "sensor.target"}
+    changed.pop("co2")
+    result = await flow.async_configure(result["flow_id"], {**changed, "action": "0"})
+    assert result["step_id"] == "source"
+    assert entry.data["kh"] == "sensor.kh"
+    src = pump("replacement")
+    src.pop("key")
+    result = await flow.async_configure(result["flow_id"], src)
+    assert result["step_id"] == "init"
+    result = await flow.async_configure(result["flow_id"], {**changed, "action": "save"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.unique_id == "sensor.new_kh"
+    assert entry.data["sources"] == [pump("replacement"), pump("second")]
+    assert "co2" not in entry.data
+    assert entry.runtime_data is not monitor
+    assert entry.runtime_data.cfg["ph"] == "sensor.new_ph"
+    assert entry.runtime_data.data["night"]["consuming_since"] == 1
+    assert entry.options["target"] == "sensor.target"
+    assert await hass.config_entries.async_unload(entry.entry_id)

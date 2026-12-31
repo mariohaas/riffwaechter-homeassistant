@@ -123,7 +123,10 @@ def evaluate(state, sample, cfg):
     if phase == "unbekannt":
         flags.append("Lichtphase fehlt")
     dose = rate = None
-    if not gap and not maintenance and not previous["maintenance"]:
+    switched = previous is not None and previous["t"] <= cfg.get("inputs_since", -1)
+    if switched:
+        flags.append("Sensorwechsel")
+    if not switched and not gap and not maintenance and not previous["maintenance"]:
         dose, issues = balance(cfg.get("sources", []), previous["meters"],
                                sample.get("meters", {}), span)
         flags.extend(issues)
@@ -151,7 +154,7 @@ def evaluate(state, sample, cfg):
     expected = pr[0] if pr else None
     if expected is not None and co2 is not None and slope is not None:
         expected += slope * (co2 - mid)
-    valid = not gap and not maintenance and not sample.get("flags")
+    valid = not switched and not gap and not maintenance and not sample.get("flags")
     estimated = "Sollmenge" in flags or "Kanisterbilanz geschätzt" in flags
     reliable = valid and rate is not None and "Sollmenge" not in flags
     if estimated:
