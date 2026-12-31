@@ -1,0 +1,128 @@
+import json
+import unittest
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components/riffwaechter"))
+from core import balance, evaluate, pattern, reference, sample_time, HOUR, DAY
+
+
+class Core(unittest.TestCase):
+    def setUp(self):
+        self.s = {}
+        self.cfg = {"sources": [{"key": "pump", "kind": "dkh"}]}
+        self.t, self.kh, self.meter = 0, 8, 0
+        for _ in range(14):
+            self.tick()
+
+    def tick(self, use=.05, dose=.05, **kw):
+        self.t += HOUR
+        self.kh += dose - use
+        self.meter += dose
+        point = dict(t=self.t, kh=self.kh, meters={"pump": self.meter},
+                     phase="Tag", ph=8.1, co2=550)
+        evaluate(self.s, {**point, **kw}, self.cfg)
+        return self.s["hours"][-1]
+
+    def test_time(self):
+        for minute in ("32", "44"):
+            self.assertEqual(sample_time("2026-12-31T09:" + minute, "Europe/Berlin"),
+                             sample_time("2026-12-31T08:00Z", "UTC"))
+
+    def test_dst(self):
+        for stamp in ("2026-10-25T02:32", "2026-03-29T02:32"):
+            with self.assertRaises(ValueError):
+                sample_time(stamp, "Europe/Berlin")
+
+    def test_two_sources(self):
+        sources = [{"kind": "ml", "factor": factor, "key": k}
+                   for k, factor in zip("ab", (706, 16))]
+        self.assertEqual(balance(sources, dict(a=0,b=0), dict(a=706,b=16), HOUR), (2, []))
+        with self.assertRaises(ValueError):
+            balance(
+                sources * 2, dict(a=0,b=0), dict(a=706,b=16), HOUR)
+
+    def test_refill(self):
+        source = [dict(key="k", kind="tank", factor=16)]
+        self.assertIsNone(balance(source, {"k": 3}, {"k": 250}, HOUR)[0])
+        self.assertEqual(balance(source, {"k": 19}, {"k": 3}, HOUR),
+                         (1, ["Kanisterbilanz geschätzt"]))
+
+    def test_plan(self):
+        self.assertEqual(balance([dict(key="k", kind="plan", daily=1.2)], {}, {}, DAY),
+                         (1.2, ["Sollmenge"]))
+
+    def test_reset(self):
+        self.assertIsNone(self.tick(meters={"pump": 0})["rate"])
+
+    def test_gap(self):
+        self.t += HOUR
+        row = self.tick()
+        self.assertIsNone(row["rate"])
+        self.assertFalse(row["learn"])
+
+    def test_restart(self):
+        self.tick(use=0)
+        self.s = json.loads(json.dumps(self.s))
+        self.assertFalse(evaluate(self.s, dict(t=self.t), self.cfg))
+        self.assertEqual(self.s["bio"], "Grün")
+        self.tick(use=0)
+        self.assertEqual(self.s["bio"], "Gelb")
+
+    def test_transient(self):
+        self.tick(kh=10, ph=7.6)
+        for _ in range(5):
+            self.tick()
+            self.assertEqual(self.s["bio"], "Grün")
+
+    def test_bolus(self):
+        self.assertAlmostEqual(self.tick(dose=2)["rate"], .05)
+        self.assertEqual(self.s["bio"], "Grün")
+
+    def test_water_change(self):
+        self.s["pause"] = self.t + 3 * HOUR
+        for _ in range(4):
+            self.assertFalse(self.tick(use=0, ph=7.5)["learn"])
+        self.assertEqual(self.s["bio"], "Grün")
+
+    def test_air(self):
+        for _ in range(8):
+            self.assertFalse(self.tick(co2=1500, ph=7.75)["learn"])
+        self.assertFalse(self.tick(co2=450, ph=7.85)["low_ph"])
+        self.assertEqual(self.s["bio"], "Grün")
+        self.assertEqual(self.s["lime"], "Unklar")
+
+    def test_lime(self):
+        for _ in range(6):
+            self.tick(ph=7.9)
+        self.assertEqual(self.s["lime"], "Erschöpfung möglich")
+        self.assertEqual(self.s["bio"], "Grün")
+
+    def test_alarm_and_recovery(self):
+        for expected in ["Grün", "Gelb", "Rot"]:
+            self.assertFalse(self.tick(use=0, ph=7.8)["learn"])
+            self.assertEqual(self.s["bio"], expected)
+        self.tick()
+        self.assertEqual(self.s["bio"], "Rot")
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s["bio"], "Grün")
+
+    def test_learning(self):
+        self.assertFalse(self.tick(history=True)["learn"])
+        self.assertIsNone(reference(self.s["hours"], "rate", "Nacht"))
+        self.assertAlmostEqual(reference(self.s["hours"], "rate", "Tag")[0], .05)
+
+    def test_missing(self):
+        self.assertFalse(self.tick(kh="unavailable", ph="nan")["learn"])
+        self.assertIsNone(self.tick()["rate"])
+
+    def test_pattern(self):
+        self.assertEqual(pattern([[2] + [0]*23]*3), "Bolus")
+        self.assertEqual(pattern([[.1]*24]*3), "kontinuierlich")
+        self.assertEqual(pattern([[.1,0]*12]*3), "verteilt")
+
+    def test_daily(self):
+        for _ in range(36):
+            self.tick()
+        self.assertAlmostEqual(self.s["days"][-1]["kh"], 1.2)

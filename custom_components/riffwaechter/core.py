@@ -1,0 +1,188 @@
+"""Pure calculations. Times in UTC epoch seconds, doses in tank-specific dKH."""
+from datetime import datetime
+from math import isfinite
+from statistics import median
+from zoneinfo import ZoneInfo
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+
+def number(value):
+    try:
+        x = float(value)
+        return x if isfinite(x) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def sample_time(stamp, zone, hourly=True):
+    """Reject ambiguous/nonexistent local wall times without a UTC offset."""
+    dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        tz = ZoneInfo(zone)
+        candidates = {dt.replace(tzinfo=tz, fold=f).timestamp() for f in (0, 1)}
+        if len(candidates) != 1:
+            raise ValueError("Uneindeutige oder fehlende Ortszeit")
+        dt = dt.replace(tzinfo=tz)
+    if hourly:
+        dt = dt.replace(minute=0, second=0, microsecond=0)
+    return int(dt.timestamp())
+
+
+def balance(sources, before, after, seconds):
+    """Each physical source contributes once. Never infer a dose across a reset."""
+    if seconds <= 0:
+        raise ValueError("Ungültiges Zeitintervall")
+    total, flags, seen = 0.0, [], set()
+    for src in sources:
+        key, kind = src["key"], src["kind"]
+        if key in seen:
+            raise ValueError("Doppelte Versorgung")
+        seen.add(key)
+        factor = src.get("factor", 1)
+        if not isfinite(factor) or factor <= 0:
+            raise ValueError("Ungültiger Umrechnungsfaktor")
+        if kind == "plan":
+            total += src["daily"] * seconds / DAY
+            flags.append("Sollmenge")
+            continue
+        a, b = number(before.get(key)), number(after.get(key))
+        if a is None or b is None or min(a, b) < 0:
+            return None, ["Dosierdaten fehlen"]
+        if kind not in ("ml", "dkh", "tank"):
+            raise ValueError("Unbekannte Quelle")
+        delta = a - b if kind == "tank" else b - a
+        if delta < 0:
+            return None, ["Refill" if kind == "tank" else "Zählerreset"]
+        if kind == "tank":
+            flags.append("Kanisterbilanz geschätzt")
+        total += delta if kind == "dkh" else delta / factor
+    return total, flags
+
+
+def pattern(days):
+    """Heuristic on complete days of hourly additions."""
+    if len(days) < 3 or any(len(d) != 24 or None in d for d in days):
+        return "unbekannt"
+    totals = list(map(sum, days))
+    if min(totals) <= 0:
+        return "unbekannt"
+    if median(max(d) / sum(d) for d in days) >= .65:
+        return "Bolus"
+    active = median(sum(v > 0 for v in d) for d in days)
+    if max(totals) - min(totals) > .3 * median(totals):
+        return "möglicherweise verbrauchsabhängig"
+    return "kontinuierlich" if active >= 20 else "verteilt"
+
+
+def reference(rows, key, phase=None, minimum=6):
+    values = [r[key] for r in rows if r.get("learn") and r.get(key) is not None
+              and (phase is None or r["phase"] == phase)]
+    if len(values) < minimum:
+        return None
+    center = median(values)
+    return center, median(abs(x - center) for x in values)
+
+
+def evaluate(state, sample, cfg):
+    """Mutate JSON state once per distinct sample. No wall-clock polling votes."""
+    t = sample["t"]
+    rows = state.setdefault("hours", [])
+    previous = rows[-1] if rows else None
+    if previous and t <= previous["t"]:
+        return False
+    span = t - previous["t"] if previous else 0
+    maintenance = t <= state.get("pause", -1)
+    gap = not 2700 <= span <= 4500
+    flags = list(sample.get("flags", []))
+    if gap:
+        flags.append("Datenlücke" if previous else "Start")
+    if maintenance:
+        flags.append("Wartung")
+    phase = sample.get("phase", "unbekannt")
+    kh, ph, co2 = (number(sample.get(k)) for k in ("kh", "ph", "co2"))
+    if kh is None or not 0 < kh < 30:
+        kh = None
+        flags.append("KH fehlt")
+    if ph is None or not 5 < ph < 11:
+        ph = None
+        flags.append("pH fehlt")
+    if co2 is None or not 250 <= co2 <= 10000:
+        co2 = None
+        flags.append("CO₂ fehlt")
+    if phase == "unbekannt":
+        flags.append("Lichtphase fehlt")
+    dose = rate = None
+    if not gap and not maintenance and not previous["maintenance"]:
+        dose, issues = balance(cfg.get("sources", []), previous["meters"],
+                               sample.get("meters", {}), span)
+        flags.extend(issues)
+        if dose is not None and kh is not None and previous["kh"] is not None:
+            rate = (previous["kh"] + dose - kh) * HOUR / span
+    base = [r for r in rows if t - r["t"] <= 28 * DAY]
+    kr = reference(base, "rate", phase)
+    pr = reference(base, "ph", phase)
+    limit = cfg.get("co2_ref", 800)
+    # Empirical correction only if paired observations span enough CO2.
+    pairs = [(r["co2"], r["ph"]) for r in base if r["learn"]
+             and r["phase"] == phase and r["co2"] is not None and r["ph"] is not None]
+    slope = None
+    if len(pairs) >= 12:
+        mid = median(x for x, _ in pairs)
+        low = [(x, y) for x, y in pairs if x <= mid]
+        high = [(x, y) for x, y in pairs if x > mid]
+        if min(len(low), len(high)) >= 4:
+            dx = median(x for x, _ in high) - median(x for x, _ in low)
+            if dx >= 100:
+                slope = min(0, max(-.001, (median(y for _, y in high)
+                                             - median(y for _, y in low)) / dx))
+    ventilation = co2 is not None and (co2 > limit or (
+        previous and previous["co2"] is not None and abs(previous["co2"] - co2) >= 150))
+    expected = pr[0] if pr else None
+    if expected is not None and co2 is not None and slope is not None:
+        expected += slope * (co2 - mid)
+    valid = not gap and not maintenance and not sample.get("flags")
+    reliable = valid and rate is not None and not flags
+    low_kh = bool(reliable and kr and kr[0] > 0 and
+                  kr[0] - rate > max(cfg.get("kh_drop", .4) * kr[0], 3 * kr[1], .01))
+    low_ph = bool(valid and pr and ph is not None and co2 is not None
+                  and not ventilation and expected - ph > max(cfg.get("ph_drop", .12), 3 * pr[1]))
+    row = dict(t=t, phase=phase, kh=kh, ph=ph, co2=co2, rate=rate, dose=dose,
+               meters=sample.get("meters", {}), maintenance=maintenance, flags=flags,
+               low_kh=low_kh, low_ph=low_ph, ventilation=bool(ventilation),
+               learn=False, extra=sample.get("extra", {}))
+    rows.append(row)
+    recent = [r for r in rows[-12:] if t - r["t"] < 12 * HOUR]
+    votes = sum(r["low_kh"] for r in recent)
+    combined = sum(r["low_kh"] and r["low_ph"] for r in recent)
+    status = state.get("bio", "Lernphase")
+    if reliable and kr:
+        if low_kh and (combined >= 3 or votes >= 6):
+            status = "Rot"
+        elif low_kh and votes >= 2 and status != "Rot":
+            status = "Gelb"
+        elif len(recent) >= 3 and all(not (r["flags"] or r["low_kh"] or r["low_ph"])
+                                       for r in recent[-3:]):
+            status = "Grün"
+    state["bio"] = status
+    row["learn"] = bool(reliable and not (low_kh or low_ph or ventilation
+                        or sample.get("history") or status in ("Gelb", "Rot")))
+    lime = [r for r in recent if r["t"] > state.get("lime_reset", -1)]
+    state["lime"] = "Unklar"
+    if reliable and pr and kr and not ventilation and not low_kh and status == "Grün":
+        state["lime"] = "Unauffällig"
+        if len(lime) >= 6 and all(r["low_ph"] and not r["low_kh"] and not r["flags"]
+                                  for r in lime[-6:]):
+            state["lime"] = "Erschöpfung möglich"
+    state["quality"] = ", ".join(dict.fromkeys(flags)) or "Gut"
+    if previous and previous["t"] // DAY != t // DAY:
+        day = previous["t"] // DAY
+        group = [r for r in rows[-26:] if r["t"] // DAY == day]
+        rates = [r["rate"] for r in group if r["rate"] is not None]
+        state.setdefault("days", []).append(dict(day=day, count=len(rates),
+            kh=sum(rates) if len(rates) == 24 else None,
+            doses=[r["dose"] for r in group], clean=all(r["learn"] for r in group)))
+    while rows and rows[0]["t"] <= t - 365 * DAY:
+        rows.pop(0)
+    return True
