@@ -12,12 +12,12 @@ async def test_setup_reload(hass, enable_custom_integrations):
     assert await async_setup_component(
         hass, "homeassistant", {})
     hass.states.async_set("sensor.reef_kh", "8.0", {
-        "measurement_time": datetime.now(timezone.utc).isoformat()})
+        "last_measurement_utc": datetime.now(timezone.utc).isoformat()})
     flow = hass.config_entries.flow
     result = await flow.async_init("riffwaechter", context={"source": config_entries.SOURCE_USER})
     assert result["step_id"] == "user"
     result = await flow.async_configure(result["flow_id"], {
-        "kh": "sensor.reef_kh", "add": True, "time_attr": "measurement_time",
+        "kh": "sensor.reef_kh", "add": True, "time_attr": "last_measurement_utc",
         "hourly": True, "volume": 80, "co2_ref": 800, "co2_high": 1200,
         "kh_drop": .4, "ph_drop": .12})
     assert result["step_id"] == "source"
@@ -39,3 +39,12 @@ async def test_setup_reload(hass, enable_custom_integrations):
     assert len(entry.runtime_data.data["events"]) == 1
     assert len(entry.runtime_data.data["hours"]) == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_short_preset(hass, enable_custom_integrations):
+    from custom_components.riffwaechter import phase_at
+    history = [{"t": i * 60, "light": i >= 12} for i in range(16)]
+    assert phase_at(history, False) == "Nacht"
+    assert phase_at(history, None) == "unbekannt"
+    assert phase_at([dict(r, light=True) for r in history], False) == "Tag"

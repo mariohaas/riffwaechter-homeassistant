@@ -16,7 +16,7 @@ def fields():
         vol.Required("kh"): entity,
         **{vol.Optional(k): entity for k in ("ph", "co2", "light", "schedule",
                                              "no3", "po4", "salinity", "calcium")},
-        vol.Required("time_attr", default="measurement_time"): str,
+        vol.Required("time_attr", default="last_measurement_utc"): str,
         vol.Required("hourly", default=True): bool,
         vol.Required("volume", default=80): numeric(1, 100000),
         vol.Required("co2_ref", default=800): numeric(300, 5000),
@@ -72,6 +72,7 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required("name"): str,
             vol.Required("kind", default="ml"): vol.In({
                 "ml": "Zähler (ml)", "dkh": "Zähler (dKH)",
+                "interval": "dKH seit der letzten Probe (direkt)",
                 "tank": "Kanisterfüllstand (ml, geschätzt)",
                 "plan": "Sollmenge (geschätzt)"}),
             vol.Optional("entity"): selector.EntitySelector(),

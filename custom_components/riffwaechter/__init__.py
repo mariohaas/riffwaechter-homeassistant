@@ -33,6 +33,8 @@ class Monitor:
         self.cfg = entry.data
         self.signal = DOMAIN + "_" + entry.entry_id
         self.store = Store(hass, 1, self.signal)
+        self.buffer = Store(hass, 1, self.signal + "_buffer")
+        self.history = []
         self.data = {}
 
     def read(self, key):
@@ -57,7 +59,7 @@ class Monitor:
     async def tick(self, now=None):
         t = int(time())
         cfg, data = self.cfg, self.data
-        history = data.setdefault("context", [])
+        history = self.history
         meters = {}
         for src in cfg["sources"]:
             if src.get("entity"):
@@ -68,6 +70,7 @@ class Monitor:
         history.append(context)
         context["phase"] = phase_at(history, active(self.read("schedule")))
         history[:] = [r for r in history if t - r["t"] <= 3 * HOUR]
+        self.buffer.async_delay_save(lambda: self.history, 5)
         kh = self.hass.states.get(cfg["kh"])
         attr = cfg["time_attr"]
         try:
@@ -78,6 +81,8 @@ class Monitor:
             if not 0 <= t - when < 2 * HOUR:
                 raise ValueError
         except (ValueError, TypeError):
+            if data.get("quality") == "KH oder Zeitstempel fehlt bzw. veraltet":
+                return
             data["quality"] = "KH oder Zeitstempel fehlt bzw. veraltet"
             data["lime"] = "Unklar"
             self.save()
@@ -92,13 +97,25 @@ class Monitor:
         ph = self.hass.states.get(cfg["ph"]) if cfg.get("ph") else None
         if ph and attr != "-" and ph.attributes.get(attr) == stamp:
             sample["ph"] = number(ph.state)
-        evaluate(data, sample, cfg)
-        self.save()
+        elif ph and attr != "-" and attr in ph.attributes:
+            sample["ph"] = None
+        sample["meters"] = dict(sample.get("meters", {}))
+        for src in cfg["sources"]:
+            if src["kind"] == "interval":
+                value = self.hass.states.get(src["entity"])
+                # Only a matching measurement can confirm an interval dose.
+                if value and attr != "-" and value.attributes.get(attr) == stamp:
+                    sample["meters"][src["key"]] = number(value.state)
+                else:
+                    sample["meters"][src["key"]] = None
+        if evaluate(data, sample, cfg):
+            self.save()
 
 
 async def async_setup_entry(hass, entry):
     monitor = entry.runtime_data = Monitor(hass, entry)
     monitor.data = await monitor.store.async_load() or {}
+    monitor.history = await monitor.buffer.async_load() or monitor.data.pop("context", [])
     await monitor.tick()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_track_time_interval(hass, monitor.tick, timedelta(minutes=1)))
@@ -109,5 +126,6 @@ async def async_unload_entry(hass, entry):
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         monitor = entry.runtime_data
         await monitor.store.async_save(monitor.data)
+        await monitor.buffer.async_save(monitor.history)
         return True
     return False

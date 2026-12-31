@@ -168,3 +168,8 @@ class Core(unittest.TestCase):
             if i < 3:
                 self.assertEqual(self.s["bio"], "Grün")
         self.assertEqual(self.s["bio"], "Gelb")
+
+    def test_interval_dose(self):
+        src = [dict(kind="interval", key="direct")]
+        self.assertEqual(balance(src, {"direct": 2}, {"direct": 2}, HOUR), (2, []))
+        self.assertIsNone(balance(src, {}, {}, HOUR)[0])

@@ -52,6 +52,11 @@ def balance(sources, before, after, seconds):
             flags.append("Sollmenge")
             continue
         a, b = number(before.get(key)), number(after.get(key))
+        if kind == "interval":
+            if b is None or b < 0:
+                return None, ["Intervallmenge fehlt"]
+            total += b
+            continue
         if a is None or b is None or min(a, b) < 0:
             return None, ["Dosierdaten fehlen"]
         if kind not in ("ml", "dkh", "tank"):
