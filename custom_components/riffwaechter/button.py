@@ -1,5 +1,7 @@
 from homeassistant.components.button import ButtonEntity
 
+from . import tank_device
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(Event(entry, key, label) for key, label in {
@@ -13,6 +15,7 @@ class Event(ButtonEntity):
 
     def __init__(self, entry, key, label):
         self.monitor = entry.runtime_data
+        self._attr_device_info = tank_device(entry)
         self.key = key
         self._attr_name = "Riffwächter " + label
         self._attr_unique_id = entry.entry_id + "_event_" + key

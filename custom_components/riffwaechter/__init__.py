@@ -10,6 +10,7 @@ from .night import update_night
 
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .live import capture, dashboard
@@ -17,6 +18,15 @@ from .core import HOUR, evaluate, number, sample_time
 
 DOMAIN = "riffwaechter"
 PLATFORMS = ["sensor", "button"]
+
+
+def tank_device(entry):
+    """Use the stable entry ID even when the tank's KH source changes."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title or "Riffwächter",
+        model="Riffwächter",
+    )
 
 
 def active(value):

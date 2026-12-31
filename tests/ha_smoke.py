@@ -205,3 +205,49 @@ async def test_same_sample_after_outage(hass, installed_component, monkeypatch):
     assert len(monitor.data["hours"]) == 1
     await monitor.store.async_save(monitor.data)
     await monitor.buffer.async_save(monitor.history)
+
+
+@pytest.mark.asyncio
+async def test_device_upgrade_and_isolation(hass, installed_component):
+    """Existing entity IDs survive grouping. Separate tanks stay separate."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
+    device_ids = set()
+    for tank in ("first", "second"):
+        entry = MockConfigEntry(domain="riffwaechter", title="Riffwächter",
+            unique_id="sensor." + tank, data={"kh": "sensor." + tank, "sources": [],
+                "time_attr": "last_measurement_utc", "hourly": True})
+        entry.add_to_hass(hass)
+        legacy = {}
+        for domain, suffix in (("sensor", "_quality"), ("button", "_event_water")):
+            uid = entry.entry_id + suffix
+            old = registry.async_get_or_create(domain, "riffwaechter", uid,
+                config_entry=entry, suggested_object_id="custom_" + tank)
+            assert old.device_id is None
+            legacy[uid] = old.entity_id
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        device = devices.async_get_device(identifiers={("riffwaechter", entry.entry_id)})
+        assert device is not None and device.id not in device_ids
+        device_ids.add(device.id)
+        assert device.entry_type is None
+        before = {}
+        for attempt in range(2):
+            entities = er.async_entries_for_config_entry(registry, entry.entry_id)
+            assert len(entities) == 24
+            assert {e.device_id for e in entities} == {device.id}
+            current = {e.unique_id: e.entity_id for e in entities}
+            assert legacy.items() <= current.items()
+            if attempt:
+                assert current == before
+                break
+            before = current
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "kh": "sensor.new_" + tank},
+                                                   unique_id="sensor.new_" + tank)
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+        assert await hass.config_entries.async_unload(entry.entry_id)

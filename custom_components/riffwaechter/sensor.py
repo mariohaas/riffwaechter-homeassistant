@@ -1,6 +1,8 @@
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from . import tank_device
+
 
 UNITS = {"consumption": "dKH", "expected": "dKH", "difference": "%",
          "coverage": "h", "ph_delta": "pH", "observations": None}
@@ -48,6 +50,7 @@ class Status(SensorEntity):
 
     def __init__(self, entry, key, label):
         self.monitor = entry.runtime_data
+        self._attr_device_info = tank_device(entry)
         self.key = key
         self._attr_native_unit_of_measurement = UNITS.get(key)
         self._attr_name = "Riffwächter " + label

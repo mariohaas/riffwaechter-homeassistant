@@ -4,7 +4,7 @@
   "codeowners": ["@mariohaas"],
   "config_flow": true,
   "documentation": "https://github.com/mariohaas/riffwaechter-homeassistant",
-  "integration_type": "service",
+  "integration_type": "device",
   "iot_class": "local_push",
-  "version": "0.1.0-alpha.4"
+  "version": "0.1.0-alpha.5"
 }
