@@ -231,7 +231,8 @@ async def test_device_upgrade_and_isolation(hass, installed_component):
             legacy[uid] = old.entity_id
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        device = devices.async_get_device(identifiers={("riffwaechter", entry.entry_id)})
+        [device] = dr.async_entries_for_config_entry(devices, entry.entry_id)
+        assert ("riffwaechter", entry.entry_id) in device.identifiers
         assert device is not None and device.id not in device_ids
         device_ids.add(device.id)
         assert device.entry_type is None
