@@ -6,8 +6,36 @@ UNITS = {"consumption": "dKH", "expected": "dKH", "difference": "%",
          "coverage": "h", "ph_delta": "pH", "observations": None}
 
 
+NIGHT = {
+    "pattern": "KH-Nachtmuster", "compensation": "KH-Tagesausgleich",
+    "change": "KH-Veränderung letzte Nacht", "dose": "KH-Zugabe letzte Nacht",
+    "use": "KH-Verbrauch letzte Nacht", "reference": "Erwartete KH-Änderung ohne Zugabe",
+    "observed": "Typische gemessene KH-Änderung nachts",
+    "morning": "Morgen-KH ohne Zugabe", "need": "Rechnerischer KH-Nachtbedarf",
+}
+UNITS.update({"night_" + k: "dKH" for k in NIGHT if k not in ("pattern", "compensation")})
+
+
+def night_value(data, key):
+    model = data.get("night", {})
+    if key in ("morning", "need"):
+        if (data.get("quality") == "KH oder Zeitstempel fehlt bzw. veraltet"
+                or data.get("bio") in ("Gelb", "Rot") or data.get("quality") == "Wartung"):
+            return None
+        return model.get("forecast", {}).get(key)
+    if key in ("change", "dose", "use"):
+        if not model.get("complete"):
+            return None
+        last = model["nights"][-1]
+        if key == "use":
+            return -last["net"] if last["net"] is not None else None
+        return last[key]
+    return model.get(key, "Lernphase" if key == "pattern" else None)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(Status(entry, key, label) for key, label in {
+        **{"night_" + k: label for k, label in NIGHT.items()},
         "bio": "Biologische Ampel", "quality": "Datenqualität", "lime": "Atemkalk",
         "pattern": "Dosiermuster", "reason": "Bewertungshinweis",
         "consumption": "KH-Verbrauch 24 h", "expected": "Erwarteter KH-Verbrauch 24 h",
@@ -32,6 +60,12 @@ class Status(SensorEntity):
     @property
     def native_value(self):
         data = self.monitor.data
+        if self.key.startswith("night_"):
+            return night_value(data, self.key[6:])
+        night = data.get("night", {})
+        if night.get("level") and self.key in ("bio", "reason"):
+            if data.get("bio") != "Rot" or night["level"] == "Rot":
+                return night["level" if self.key == "bio" else "reason"]
         if self.key == "observations":
             return len(data.get("observations", []))
         if self.key in UNITS:
@@ -40,6 +74,15 @@ class Status(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "night_pattern":
+            night = self.monitor.data.get("night", {})
+            return {"referenznaechte": night.get("count", 0),
+                    "verbrauch_seit_unix": night.get("consuming_since"),
+                    "nachtwarnung": night.get("reason"),
+                    "letzte_nacht": night["nights"][-1] if night.get("complete") else None}
+        if self.key == "night_need":
+            forecast = self.monitor.data.get("night", {}).get("forecast", {})
+            return {"ziel_dkh": forecast.get("target"), "abend_unix": forecast.get("start")}
         if self.key == "observations":
             data = self.monitor.data
             return {"beginn_unix": data.get("started"),

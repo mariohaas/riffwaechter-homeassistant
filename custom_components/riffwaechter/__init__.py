@@ -1,6 +1,12 @@
 """Read-only observation of one reef tank."""
 from datetime import timedelta
-from time import time
+from time import time, monotonic
+
+from homeassistant.components import persistent_notification
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_call_later
+
+from .night import update_night
 
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -31,12 +37,50 @@ def phase_at(history, schedule):
 class Monitor:
     def __init__(self, hass, entry):
         self.hass = hass
+        self.entry = entry
         self.cfg = entry.data
         self.signal = DOMAIN + "_" + entry.entry_id
         self.store = Store(hass, 1, self.signal)
         self.buffer = Store(hass, 1, self.signal + "_buffer")
         self.history = []
         self.data = {}
+        self.confirm_until = 0
+        self.cancel_reset = None
+
+    @callback
+    def disarm(self, now=None):
+        self.confirm_until = 0
+        if self.cancel_reset:
+            self.cancel_reset()
+            self.cancel_reset = None
+            persistent_notification.async_dismiss(self.hass, self.signal)
+
+    async def reset(self):
+        if not self.confirm_until or monotonic() >= self.confirm_until:
+            self.disarm()
+            self.confirm_until = monotonic() + 30
+            self.cancel_reset = async_call_later(self.hass, 30, self.disarm)
+            persistent_notification.async_create(
+                self.hass, "Zum Löschen aller Lerndaten für " + self.cfg["kh"] +
+                " innerhalb von 30 Sekunden dieselbe Taste erneut drücken. "
+                "Andernfalls verfällt die Bestätigung.",
+                title="Riffwächter – Becken neu starten?", notification_id=self.signal)
+            return
+        self.disarm()
+        cutoff = int(time())
+        self.history.clear()
+        self.data = {"schema": 1, "reset_at": cutoff, "bio": "Lernphase",
+                     "quality": "Warte auf erste neue Probe", "reason": "Becken neu gestartet"}
+        await self.store.async_save(self.data)
+        await self.buffer.async_save(self.history)
+        async_dispatcher_send(self.hass, self.signal)
+
+    def target(self):
+        entity = getattr(self.entry, "options", {}).get("target")
+        if not entity and self.cfg["kh"].endswith("_aquawiz_kh"):
+            entity = self.cfg["kh"][:-3] + "_target_kh"
+        value = self.hass.states.get(entity) if entity else None
+        return number(value.state) if value else None
 
     def read(self, key):
         entity = self.cfg.get(key)
@@ -97,6 +141,8 @@ class Monitor:
             data["reason"] = "Keine aktuelle KH-Probe"
             self.save()
             return
+        if when <= data.get("reset_at", -1):
+            return
         if data.get("hours") and when <= data["hours"][-1]["t"]:
             return
         close = min(history, key=lambda r: abs(r["t"] - when))
@@ -120,16 +166,25 @@ class Monitor:
                     sample["meters"][src["key"]] = number(value.state)
                 else:
                     sample["meters"][src["key"]] = None
+        # No configured sources means unknown, unless explicitly confirmed.
+        options = getattr(self.entry, "options", {})
+        if not cfg.get("sources") and options.get("no_dosing"):
+            cfg = {**cfg, "sources": [{"kind": "interval", "key": "no_dosing"}]}
+            sample["meters"]["no_dosing"] = 0
         if evaluate(data, sample, cfg):
+            update_night(data, self.target())
             data["dashboard"] = dashboard(data["hours"])
             self.save()
 
 
 async def async_setup_entry(hass, entry):
     monitor = entry.runtime_data = Monitor(hass, entry)
+    entry.async_on_unload(monitor.disarm)
     monitor.data = await monitor.store.async_load() or {}
     monitor.data.setdefault("schema", 1)
     monitor.history = await monitor.buffer.async_load() or monitor.data.pop("context", [])
+    if "reset_at" in monitor.data:
+        monitor.history = [r for r in monitor.history if r["t"] > monitor.data["reset_at"]]
     await monitor.tick()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_track_time_interval(hass, monitor.tick, timedelta(minutes=1)))

@@ -39,7 +39,7 @@ async def test_setup_reload(hass, installed_component):
     await hass.async_block_till_done()
     entry = result["result"]
     assert entry.state is config_entries.ConfigEntryState.LOADED
-    assert len(hass.states.async_entity_ids("button")) == 3
+    assert len(hass.states.async_entity_ids("button")) == 4
     assert len(hass.states.async_entity_ids("sensor")) >= 5
     await hass.services.async_call("button", "press", {
         "entity_id": hass.states.async_entity_ids("button")[0]}, blocking=True)
@@ -91,3 +91,33 @@ async def test_live_observation_without_kh(hass, installed_component, monkeypatc
     await monitor.buffer.async_save(monitor.history)
     restored = await reef.Monitor(hass, entry).store.async_load()
     assert restored["observations"] == monitor.data["observations"]
+
+
+@pytest.mark.asyncio
+async def test_reset_requires_confirmation(hass, installed_component, monkeypatch):
+    from types import SimpleNamespace
+    import custom_components.riffwaechter as reef
+
+    entry = SimpleNamespace(entry_id="restart", data={"kh": "sensor.kh", "sources": [],
+        "time_attr": "last_measurement_utc", "hourly": True})
+    monitor = reef.Monitor(hass, entry)
+    monitor.data = {"night": {"consuming_since": 1}, "hours": [{"t": 1}]}
+    monitor.history = [{"t": 1}]
+    monkeypatch.setattr(reef, "monotonic", lambda: 10)
+    await monitor.reset()
+    assert monitor.data["night"]["consuming_since"] == 1
+    monkeypatch.setattr(reef, "monotonic", lambda: 41)
+    await monitor.reset()
+    assert monitor.data["hours"]
+    await monitor.reset()
+    assert monitor.history == []
+    restored = await reef.Monitor(hass, entry).store.async_load()
+    assert "night" not in restored and "hours" not in restored
+    assert await monitor.buffer.async_load() == []
+    assert entry.data["kh"] == "sensor.kh"
+    hass.states.async_set("sensor.kh", "7.6", {"last_measurement_utc":
+        datetime.now(timezone.utc).isoformat()})
+    await monitor.tick()
+    assert "hours" not in monitor.data
+    await monitor.store.async_save(monitor.data)
+    await monitor.buffer.async_save(monitor.history)

@@ -1,6 +1,7 @@
 """One tank per entry. Represent each physical addition exactly once."""
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from . import DOMAIN
@@ -29,6 +30,11 @@ def fields():
 
 class Flow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return Options()
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -81,3 +87,14 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required("more", default=False): bool,
         })
         return self.async_show_form(step_id="source", data_schema=schema, errors=errors)
+
+
+class Options(config_entries.OptionsFlow):
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+        field = vol.Optional("target", description={"suggested_value": self.config_entry.options.get("target")})
+        schema = {field: selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))}
+        if not self.config_entry.data.get("sources"):
+            schema[vol.Optional("no_dosing", default=self.config_entry.options.get("no_dosing", False))] = bool
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
