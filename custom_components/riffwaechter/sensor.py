@@ -19,7 +19,7 @@ UNITS.update({"night_" + k: "dKH" for k in NIGHT if k not in ("pattern", "compen
 def night_value(data, key):
     model = data.get("night", {})
     if key in ("morning", "need"):
-        if (data.get("quality") == "KH oder Zeitstempel fehlt bzw. veraltet"
+        if (data.get("kh_error") or data.get("quality") == "KH oder Zeitstempel fehlt bzw. veraltet"
                 or data.get("bio") in ("Gelb", "Rot") or data.get("quality") == "Wartung"):
             return None
         return model.get("forecast", {}).get(key)
@@ -74,6 +74,13 @@ class Status(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "quality":
+            cfg = self.monitor.cfg
+            kh = self.hass.states.get(cfg["kh"])
+            attr = cfg["time_attr"]
+            return {"kh_entitaet": cfg["kh"], "zeitattribut": attr,
+                    "zeitstempel": (kh.last_updated.isoformat() if attr == "-"
+                                    else kh.attributes.get(attr)) if kh else None}
         if self.key == "night_pattern":
             night = self.monitor.data.get("night", {})
             return {"referenznaechte": night.get("count", 0),

@@ -169,3 +169,39 @@ async def test_full_options(hass, installed_component):
     assert entry.runtime_data.data["night"]["consuming_since"] == 1
     assert entry.options["target"] == "sensor.target"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_same_sample_after_outage(hass, installed_component, monkeypatch):
+    from types import SimpleNamespace
+    import custom_components.riffwaechter as reef
+
+    entry = SimpleNamespace(entry_id="outage", data={"kh": "sensor.kh", "sources": [],
+        "time_attr": "last_measurement_utc", "hourly": True})
+    monitor = reef.Monitor(hass, entry)
+    start = int(datetime.now(timezone.utc).timestamp()) // 3600 * 3600
+    monkeypatch.setattr(reef, "time", lambda: start)
+    stamp = {"last_measurement_utc": datetime.fromtimestamp(start, timezone.utc).isoformat()}
+    hass.states.async_set("sensor.kh", "7.6", stamp)
+    await monitor.tick()
+    original = dict(monitor.data)
+    hass.states.async_set("sensor.kh", "unavailable")
+    await monitor.tick()
+    assert monitor.data["quality"] == "KH-Wert nicht verfügbar"
+    hass.states.async_set("sensor.kh", "7.6", stamp)
+    await monitor.tick()
+    assert monitor.data == original
+    assert len(monitor.data["hours"]) == 1
+    monitor.data.update(quality="KH oder Zeitstempel fehlt bzw. veraltet", dashboard={})
+    await monitor.tick()
+    assert monitor.data == original
+    hass.states.async_set("sensor.kh", "7.6")
+    await monitor.tick()
+    assert "Zeitattribut fehlt" in monitor.data["quality"]
+    hass.states.async_set("sensor.kh", "7.6", stamp)
+    monkeypatch.setattr(reef, "time", lambda: start + 7200)
+    await monitor.tick()
+    assert "zwei Stunden" in monitor.data["quality"]
+    assert len(monitor.data["hours"]) == 1
+    await monitor.store.async_save(monitor.data)
+    await monitor.buffer.async_save(monitor.history)

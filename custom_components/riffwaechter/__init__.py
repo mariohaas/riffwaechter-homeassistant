@@ -103,6 +103,13 @@ class Monitor:
         self.data["lime"] = "Unklar"
         self.save()
 
+    def kh_error(self, message):
+        if self.data.get("kh_error") and self.data.get("quality") == message:
+            return
+        self.data.update(kh_error=True, quality=message, reason="Keine aktuelle KH-Probe",
+                         lime="Unklar", dashboard={})
+        self.save()
+
     async def tick(self, now=None):
         t = int(time())
         cfg, data = self.cfg, self.data
@@ -125,25 +132,37 @@ class Monitor:
             self.save()
         kh = self.hass.states.get(cfg["kh"])
         attr = cfg["time_attr"]
+        if kh is None:
+            return self.kh_error("KH-Entität fehlt")
+        if number(kh.state) is None:
+            return self.kh_error("KH-Wert nicht verfügbar")
+        stamp = kh.last_updated.isoformat() if attr == "-" else kh.attributes.get(attr)
+        if not stamp:
+            return self.kh_error(f"KH-Zeitattribut fehlt: {attr}")
         try:
-            if kh is None or number(kh.state) is None:
-                raise ValueError
-            stamp = kh.last_updated.isoformat() if attr == "-" else kh.attributes.get(attr)
             when = sample_time(str(stamp), self.hass.config.time_zone, cfg["hourly"])
-            if not 0 <= t - when < 2 * HOUR:
-                raise ValueError
-        except (ValueError, TypeError):
-            if data.get("quality") == "KH oder Zeitstempel fehlt bzw. veraltet":
-                return
-            data["quality"] = "KH oder Zeitstempel fehlt bzw. veraltet"
-            data["lime"] = "Unklar"
-            data["dashboard"] = {}
-            data["reason"] = "Keine aktuelle KH-Probe"
-            self.save()
-            return
+        except (ValueError, TypeError, OverflowError):
+            return self.kh_error("KH-Zeitstempel ungültig")
+        if when > t:
+            return self.kh_error("KH-Probenzeit liegt in der Zukunft")
+        if t - when >= 2 * HOUR:
+            return self.kh_error("KH-Probe mindestens zwei Stunden alt")
+        last = data["hours"][-1] if data.get("hours") else None
         if when <= max(data.get("reset_at", -1), cfg.get("inputs_since", -1)):
-            return
-        if data.get("hours") and when <= data["hours"][-1]["t"]:
+            return self.kh_error("Warte auf erste neue Probe")
+        if last and when < last["t"]:
+            return self.kh_error("KH-Probe älter als letzte Auswertung")
+        recovered = data.pop("kh_error", False) or data.get("quality") == "KH oder Zeitstempel fehlt bzw. veraltet"
+        if last and when == last["t"]:
+            # The measurement was already evaluated. Restore its display only.
+            if recovered:
+                data["quality"] = ", ".join(dict.fromkeys(last["flags"])) or "Gut"
+                data["reason"] = last["reason"]
+                data["lime"] = last["lime"]
+                data["dashboard"] = dashboard(data["hours"])
+                if t <= data.get("pause", -1):
+                    data.update(quality="Wartung", reason="Lernen nach Wartung pausiert", lime="Unklar")
+                self.save()
             return
         close = min(history, key=lambda r: abs(r["t"] - when))
         if abs(close["t"] - when) > 90:
