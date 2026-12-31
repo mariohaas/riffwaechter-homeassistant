@@ -1,0 +1,10 @@
+{
+  "domain": "riffwaechter",
+  "name": "Riffwächter",
+  "codeowners": ["@mariohaas"],
+  "config_flow": true,
+  "documentation": "https://github.com/mariohaas/riffwaechter-homeassistant",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "version": "0.1.0"
+}

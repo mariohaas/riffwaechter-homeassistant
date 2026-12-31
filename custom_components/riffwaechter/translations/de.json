@@ -1,0 +1,49 @@
+{
+  "title": "Riffwächter",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Becken einrichten",
+        "description": "Wähle für pH das Originalwasser und für CO₂ den aktuellen Raumwert. Zeitattribut der KH-Probe prüfen. Ein Strich (-) verwendet die HA-Aktualisierung.",
+        "data": {
+          "kh": "Karbonathärte (dKH)",
+          "ph": "Originalwasser-pH",
+          "co2": "Raum-CO₂ (ppm)",
+          "light": "HydraBridge – Licht aktiv oder Leistung",
+          "schedule": "Lichtzeitplan (an/aus)",
+          "no3": "Nitrat",
+          "po4": "Phosphat",
+          "salinity": "Salinität",
+          "calcium": "Calcium",
+          "time_attr": "Zeitattribut (ISO 8601)",
+          "hourly": "AquaWiz – Probe zur vollen Stunde",
+          "volume": "Nettovolumen (l)",
+          "co2_ref": "CO₂-Referenz (ppm)",
+          "co2_high": "CO₂-Anzeigegrenze (ppm)",
+          "kh_drop": "Relativer Verbrauchsrückgang (0,4 entspricht 40 %)",
+          "ph_drop": "pH-Rückgang",
+          "add": "KH-Versorgung hinzufügen"
+        }
+      },
+      "source": {
+        "title": "KH-Versorgung",
+        "description": "Pro Dosierweg nur eine Darstellung auswählen. 706 ml/dKH für AquaWiz und 16 ml/dKH für Balling KH sind Vorschläge für 80 l. Faktor für dein Becken prüfen.",
+        "data": {
+          "name": "Eindeutiger Name des Dosierwegs",
+          "kind": "Datenquelle",
+          "entity": "Zähler oder Füllstand",
+          "factor": "ml je dKH im gesamten Becken (nur Volumenquellen)",
+          "daily": "dKH pro Tag (nur Sollmenge)",
+          "more": "Weitere Quelle hinzufügen"
+        }
+      }
+    },
+    "error": {
+      "bounds": "Die Anzeigegrenze muss über der Referenz liegen.",
+      "source": "Name und bei Messung Entität angeben. Jede Quelle nur einmal verwenden."
+    },
+    "abort": {
+      "already_configured": "Diese KH-Entität ist bereits eingerichtet."
+    }
+  }
+}

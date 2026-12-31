@@ -126,3 +126,23 @@ class Core(unittest.TestCase):
         for _ in range(36):
             self.tick()
         self.assertAlmostEqual(self.s["days"][-1]["kh"], 1.2)
+
+    def test_partial(self):
+        for _ in range(3):
+            self.tick(use=0, co2=None, ph=None)
+        self.assertEqual(self.s["bio"], "Gelb")
+        self.assertEqual(self.s["lime"], "Unklar")
+
+    def test_recurring(self):
+        for _ in range(2):
+            self.tick(use=0)
+            if self.s["bio"] == "Gelb":
+                break
+            for _ in range(23):
+                self.tick()
+        self.assertEqual(self.s["bio"], "Gelb")
+
+    def test_daily_reference(self):
+        for _ in range(100):
+            self.tick()
+        self.assertAlmostEqual(self.s["references"]["24h"][0], 1.2)

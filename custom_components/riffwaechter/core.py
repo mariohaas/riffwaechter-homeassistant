@@ -77,7 +77,7 @@ def pattern(days):
 
 
 def reference(rows, key, phase=None, minimum=6):
-    values = [r[key] for r in rows if r.get("learn") and r.get(key) is not None
+    values = [r[key] for r in rows if r.get("learn_" + key, r.get("learn")) and r.get(key) is not None
               and (phase is None or r["phase"] == phase)]
     if len(values) < minimum:
         return None
@@ -125,7 +125,7 @@ def evaluate(state, sample, cfg):
     pr = reference(base, "ph", phase)
     limit = cfg.get("co2_ref", 800)
     # Empirical correction only if paired observations span enough CO2.
-    pairs = [(r["co2"], r["ph"]) for r in base if r["learn"]
+    pairs = [(r["co2"], r["ph"]) for r in base if r.get("learn_ph", r["learn"])
              and r["phase"] == phase and r["co2"] is not None and r["ph"] is not None]
     slope = None
     if len(pairs) >= 12:
@@ -143,9 +143,14 @@ def evaluate(state, sample, cfg):
     if expected is not None and co2 is not None and slope is not None:
         expected += slope * (co2 - mid)
     valid = not gap and not maintenance and not sample.get("flags")
-    reliable = valid and rate is not None and not flags
+    estimated = "Sollmenge" in flags or "Kanisterbilanz geschätzt" in flags
+    reliable = valid and rate is not None and "Sollmenge" not in flags
+    if estimated:
+        flags.append("KH eingeschränkt")
+    if co2 is not None and co2 >= cfg.get("co2_high", 1200):
+        flags.append("Raum-CO₂ hoch")
     low_kh = bool(reliable and kr and kr[0] > 0 and
-                  kr[0] - rate > max(cfg.get("kh_drop", .4) * kr[0], 3 * kr[1], .01))
+                  kr[0] - rate > max(cfg.get("kh_drop", .4) * kr[0], 3 * kr[1], .025 if estimated else .01))
     low_ph = bool(valid and pr and ph is not None and co2 is not None
                   and not ventilation and expected - ph > max(cfg.get("ph_drop", .12), 3 * pr[1]))
     row = dict(t=t, phase=phase, kh=kh, ph=ph, co2=co2, rate=rate, dose=dose,
@@ -155,22 +160,32 @@ def evaluate(state, sample, cfg):
     rows.append(row)
     recent = [r for r in rows[-12:] if t - r["t"] < 12 * HOUR]
     votes = sum(r["low_kh"] for r in recent)
+    recurring = sum(r["low_kh"] and 20 * HOUR <= t - r["t"] < 72 * HOUR
+                    and r["phase"] == phase for r in base)
+    row["ok"] = reliable and not (low_kh or low_ph)
     combined = sum(r["low_kh"] and r["low_ph"] for r in recent)
     status = state.get("bio", "Lernphase")
     if reliable and kr:
         if low_kh and (combined >= 3 or votes >= 6):
             status = "Rot"
-        elif low_kh and votes >= 2 and status != "Rot":
+        elif low_kh and (votes >= (3 if estimated else 2) or recurring >= (2 if estimated else 1)) and status != "Rot":
             status = "Gelb"
-        elif len(recent) >= 3 and all(not (r["flags"] or r["low_kh"] or r["low_ph"])
+        elif len(recent) >= 3 and all(r["ok"]
                                        for r in recent[-3:]):
             status = "Grün"
     state["bio"] = status
-    row["learn"] = bool(reliable and not (low_kh or low_ph or ventilation
-                        or sample.get("history") or status in ("Gelb", "Rot")))
+    clean = valid and not (low_kh or low_ph or sample.get("history")
+                           or status in ("Gelb", "Rot") or previous["maintenance"])
+    row["learn_rate"] = clean and reliable
+    row["learn_ph"] = clean and ph is not None and co2 is not None and not ventilation
+    row["learn"] = row["learn_rate"] and row["learn_ph"]
+    state["references"] = {
+        label: {k: reference(base, k, part) for k in ("rate", "ph")}
+        for label, part in (("Tag", "Tag"), ("Nacht", "Nacht"), ("Gesamt", None))}
+    state["references"]["24h"] = reference(state.get("days", [])[-28:], "kh", minimum=3)
     lime = [r for r in recent if r["t"] > state.get("lime_reset", -1)]
     state["lime"] = "Unklar"
-    if reliable and pr and kr and not ventilation and not low_kh and status == "Grün":
+    if reliable and pr and kr and ph is not None and co2 is not None and not ventilation and not low_kh and status == "Grün":
         state["lime"] = "Unauffällig"
         if len(lime) >= 6 and all(r["low_ph"] and not r["low_kh"] and not r["flags"]
                                   for r in lime[-6:]):
@@ -182,7 +197,8 @@ def evaluate(state, sample, cfg):
         rates = [r["rate"] for r in group if r["rate"] is not None]
         state.setdefault("days", []).append(dict(day=day, count=len(rates),
             kh=sum(rates) if len(rates) == 24 else None,
-            doses=[r["dose"] for r in group], clean=all(r["learn"] for r in group)))
+            doses=[r["dose"] for r in group], learn=len(group) == 24 and all(r["learn_rate"] for r in group)))
+        state["pattern"] = pattern([d["doses"] for d in state["days"][-7:]])
     while rows and rows[0]["t"] <= t - 365 * DAY:
         rows.pop(0)
     return True
