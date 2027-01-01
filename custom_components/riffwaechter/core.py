@@ -70,6 +70,121 @@ def balance(sources, before, after, seconds):
     return total, flags
 
 
+# Regime detection is based on actual additions over a rolling day, not the
+# instantaneous output of an individual pump (which may dose only once a day).
+DOSE_ZERO = .02  # dKH / 24 h; small rounding or tank-level noise
+DOSE_ACTIVE = .05
+DOSE_CHANGE = .15
+DOSE_CONFIRM = 3
+DOSE_HOLD = DAY
+MAJOR_HOLD = 48 * HOUR
+
+
+def mark_major_intervention(state, now):
+    """Preserve historical references; exclude the disturbed measurements."""
+    state.update(major_at=now, major_until=now + MAJOR_HOLD)
+    state["pause"] = max(state.get("pause", 0), now + 3 * HOUR)
+    state.get("night", {}).pop("forecast", None)
+
+
+def learning_hold(state, t):
+    """The observation/alert path continues; only reference training pauses."""
+    regime = state.get("dosing_regime", {})
+    return (state.get("major_at", 0) <= t < state.get("major_until", 0)
+            or regime.get("changed_at", 0) <= t < regime.get("until", 0))
+
+
+def daily_dose(rows, epoch=-1):
+    """Return a measured rolling 24-hour addition or None on any data gap."""
+    rows = rows[-35:]  # at least 24 h at the shortest permitted 45-minute interval
+    if len(rows) < 2:
+        return None
+    cutoff = rows[-1]["t"] - DAY
+    if cutoff < epoch:
+        return None
+    total = 0.
+    for a, b in zip(reversed(rows[:-1]), reversed(rows[1:])):
+        span = b["t"] - a["t"]
+        dose = number(b.get("dose"))
+        if (not 2700 <= span <= 4500 or dose is None or dose < 0
+                or b.get("maintenance") or a.get("maintenance")
+                or not b.get("dose_observable", True)
+                or any(flag in b.get("flags", ()) for flag in
+                       ("Sollmenge", "Probenkontext fehlt", "Sensorwechsel"))
+                or a["t"] < epoch):
+            return None
+        # For non-hour-aligned samples, estimate the partial boundary interval.
+        total += dose * min(1., (b["t"] - cutoff) / span)
+        if a["t"] <= cutoff:
+            return round(total, 6)
+    return None
+
+
+def update_dosing_regime(state, rows, cfg):
+    """Track a real or estimated dosing regime without changing alarm votes."""
+    t = rows[-1]["t"]
+    sources = cfg.get("sources", [])
+    epoch = cfg.get("inputs_since", -1)
+    if not sources or any(s["kind"] == "plan" for s in sources) or all(
+            s["key"] == "no_dosing" for s in sources):
+        state.pop("dosing_regime", None)
+        return
+    regime = state.setdefault("dosing_regime", {})
+    if regime.get("epoch", -1) != epoch:
+        regime.clear()
+    regime["epoch"] = epoch
+    # Incomplete data never count toward confirmation, nor as a pause.
+    total = daily_dose(rows, epoch)
+    regime.update(valid=total is not None, daily=total, last=t)
+    if total is None:
+        regime.pop("candidate", None)
+        regime.pop("votes", None)
+        return
+    if "mode" not in regime:
+        # On upgrade, use the previous complete rolling day where available.
+        # This can identify a restart even if the device was paused before
+        # installing this version.
+        earlier = [r for r in rows[-70:] if r["t"] <= t - DAY]
+        old = daily_dose(earlier, epoch) if earlier and t - DAY - earlier[-1]["t"] <= 4500 else None
+        initial = total if old is None else old
+        if initial <= DOSE_ZERO:
+            regime.update(mode="paused", reference=initial)
+        elif initial >= DOSE_ACTIVE:
+            regime.update(mode="active", reference=initial)
+        else:
+            return
+        if old is None:
+            return
+    mode, ref = regime["mode"], regime["reference"]
+    change = None
+    if mode == "paused":
+        if total >= DOSE_ACTIVE:
+            change = "resume"
+    elif total <= DOSE_ZERO:
+        change = "pause"
+    elif t >= regime.get("until", 0) and abs(total - ref) >= max(DOSE_CHANGE, .5 * ref):
+        change = "increase" if total > ref else "decrease"
+    # Settle the amount baseline at the end of a confirmed transition. A
+    # subsequent true pause or restart is still detected during the hold.
+    if regime.get("settling") and t >= regime.get("until", 0):
+        regime.update(reference=total, settling=False)
+        if change in ("increase", "decrease"):
+            change = None
+    if change is None:
+        regime.pop("candidate", None)
+        regime.pop("votes", None)
+        return
+    votes = regime.get("votes", 0) + 1 if regime.get("candidate") == change else 1
+    regime.update(candidate=change, votes=votes)
+    if votes < DOSE_CONFIRM:
+        return
+    regime.update(mode="paused" if change == "pause" else "active",
+                  reference=total, change=change, changed_at=t,
+                  until=t + DOSE_HOLD, settling=True)
+    regime.pop("candidate", None)
+    regime.pop("votes", None)
+
+
 def pattern(days):
     """Heuristic on complete days of hourly additions."""
     if len(days) < 3 or any(len(d) != 24 or None in d for d in days):
@@ -217,8 +332,14 @@ def evaluate(state, sample, cfg):
                meters=sample.get("meters", {}), maintenance=maintenance, flags=flags,
                low_kh=low_kh, low_ph=low_ph, ventilation=bool(ventilation),
                learn=False, extra=sample.get("extra", {}))
-    row.update(aqua_signal(base, sample, valid))
+    row["dose_observable"] = not sample.get("history") and not sample.get("flags")
     rows.append(row)
+    update_dosing_regime(state, rows, cfg)
+    hold = learning_hold(state, t)
+    row["learning_hold"] = hold
+    row.update(aqua_signal(base, sample, valid))
+    if hold:
+        row["learn_aw_delta"] = False
     recent = [r for r in rows[-12:] if t - r["t"] < 12 * HOUR]
     trend = bool(weak and len(recent) >= 6 and
                  all(r.get("rate") is not None and not r["maintenance"] for r in recent[-6:])
@@ -267,7 +388,7 @@ def evaluate(state, sample, cfg):
         reason = "Keine bestätigte Abweichung"
     state["reason"] = reason
     row.update(reason=reason, bio=status)
-    clean = valid and not (weak or low_kh or low_ph or sample.get("history")
+    clean = valid and not (hold or weak or low_kh or low_ph or sample.get("history")
                            or status in ("Gelb", "Rot") or previous["maintenance"])
     row["learn_rate"] = clean and reliable and not (
         kr and abs(rate - kr[0]) > max(.1, 5 * kr[1]))
