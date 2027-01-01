@@ -94,30 +94,36 @@ def learning_hold(state, t):
             or regime.get("changed_at", 0) <= t < regime.get("until", 0))
 
 
-def daily_dose(rows, epoch=-1):
-    """Return a measured rolling 24-hour addition or None on any data gap."""
-    rows = rows[-35:]  # at least 24 h at the shortest permitted 45-minute interval
+def dose_window(rows, epoch=-1):
+    """Complete day or a lower bound from actually measured intervals."""
+    rows = rows[-35:]  # 24 h at the shortest permitted 45-minute interval
     if len(rows) < 2:
-        return None
+        return None, 0., 0, False
     cutoff = rows[-1]["t"] - DAY
-    if cutoff < epoch:
-        return None
-    total = 0.
-    for a, b in zip(reversed(rows[:-1]), reversed(rows[1:])):
+    total, coverage, last_valid = 0., 0, False
+    for i, (a, b) in enumerate(zip(reversed(rows[:-1]), reversed(rows[1:]))):
         span = b["t"] - a["t"]
         dose = number(b.get("dose"))
-        if (not 2700 <= span <= 4500 or dose is None or dose < 0
-                or b.get("maintenance") or a.get("maintenance")
-                or not b.get("dose_observable", True)
-                or any(flag in b.get("flags", ()) for flag in
-                       ("Sollmenge", "Probenkontext fehlt", "Sensorwechsel"))
-                or a["t"] < epoch):
-            return None
-        # For non-hour-aligned samples, estimate the partial boundary interval.
-        total += dose * min(1., (b["t"] - cutoff) / span)
+        valid = (2700 <= span <= 4500 and dose is not None and dose >= 0
+                 and not b.get("maintenance") and not a.get("maintenance")
+                 and b.get("dose_observable", True) and a["t"] >= epoch
+                 and not any(flag in b.get("flags", ()) for flag in
+                             ("Sollmenge", "Probenkontext fehlt", "Sensorwechsel")))
+        if i == 0:
+            last_valid = valid
+        if valid:
+            # For non-hour-aligned samples, estimate the partial boundary interval.
+            seconds = min(span, b["t"] - cutoff)
+            total += dose * seconds / span
+            coverage += seconds
         if a["t"] <= cutoff:
-            return round(total, 6)
-    return None
+            break
+    total = round(total, 6)
+    return total if coverage == DAY else None, total, coverage, last_valid
+
+
+def daily_dose(rows, epoch=-1):
+    return dose_window(rows, epoch)[0]
 
 
 def update_dosing_regime(state, rows, cfg):
@@ -133,20 +139,32 @@ def update_dosing_regime(state, rows, cfg):
     if regime.get("epoch", -1) != epoch:
         regime.clear()
     regime["epoch"] = epoch
-    # Incomplete data never count toward confirmation, nor as a pause.
-    total = daily_dose(rows, epoch)
-    regime.update(valid=total is not None, daily=total, last=t)
-    if total is None:
-        regime.pop("candidate", None)
-        regime.pop("votes", None)
-        return
+    total, observed, coverage, last_valid = dose_window(rows, epoch)
+    positive = last_valid and observed >= DOSE_ACTIVE
+    regime.update(valid=total is not None, daily=total, observed=observed,
+                  coverage=coverage, positive=positive, last=t)
     if "mode" not in regime:
-        # On upgrade, use the previous complete rolling day where available.
-        # This can identify a restart even if the device was paused before
-        # installing this version.
-        earlier = [r for r in rows[-70:] if r["t"] <= t - DAY]
+        # On upgrade, recover the last complete day from the preceding 48 h.
+        # This also handles a midnight counter reset shortly after resumption.
+        recent = rows[-100:]
+        earlier = [r for r in recent if r["t"] <= t - DAY]
         old = daily_dose(earlier, epoch) if earlier and t - DAY - earlier[-1]["t"] <= 4500 else None
+        if old is None and total is None:
+            # When the prior day's window is missing, find a recent stable
+            # classification, not just the last complete window which may
+            # already contain the first new dose.
+            for i in range(len(recent)-1, 2, -1):
+                if t - recent[i-1]["t"] > 2 * DAY:
+                    break
+                values = [daily_dose(recent[:i-j], epoch) for j in range(3)]
+                if any(v is None for v in values):
+                    continue
+                if all(v <= DOSE_ZERO for v in values) or all(v >= DOSE_ACTIVE for v in values):
+                    old = values[0]
+                    break
         initial = total if old is None else old
+        if initial is None:
+            return
         if initial <= DOSE_ZERO:
             regime.update(mode="paused", reference=initial)
         elif initial >= DOSE_ACTIVE:
@@ -158,15 +176,19 @@ def update_dosing_regime(state, rows, cfg):
     mode, ref = regime["mode"], regime["reference"]
     change = None
     if mode == "paused":
-        if total >= DOSE_ACTIVE:
+        # A known zero-dose regime plus positive observed additions is evidence
+        # of resumption even when a daily pump counter has reset. Missing
+        # intervals themselves never contribute a zero or positive dose.
+        if positive:
             change = "resume"
-    elif total <= DOSE_ZERO:
-        change = "pause"
-    elif t >= regime.get("until", 0) and abs(total - ref) >= max(DOSE_CHANGE, .5 * ref):
-        change = "increase" if total > ref else "decrease"
+    elif total is not None:
+        if total <= DOSE_ZERO:
+            change = "pause"
+        elif t >= regime.get("until", 0) and abs(total - ref) >= max(DOSE_CHANGE, .5 * ref):
+            change = "increase" if total > ref else "decrease"
     # Settle the amount baseline at the end of a confirmed transition. A
     # subsequent true pause or restart is still detected during the hold.
-    if regime.get("settling") and t >= regime.get("until", 0):
+    if regime.get("settling") and total is not None and t >= regime.get("until", 0):
         regime.update(reference=total, settling=False)
         if change in ("increase", "decrease"):
             change = None
@@ -179,7 +201,7 @@ def update_dosing_regime(state, rows, cfg):
     if votes < DOSE_CONFIRM:
         return
     regime.update(mode="paused" if change == "pause" else "active",
-                  reference=total, change=change, changed_at=t,
+                  reference=total if total is not None else ref, change=change, changed_at=t,
                   until=t + DOSE_HOLD, settling=True)
     regime.pop("candidate", None)
     regime.pop("votes", None)
