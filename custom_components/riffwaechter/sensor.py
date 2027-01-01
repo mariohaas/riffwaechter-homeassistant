@@ -89,6 +89,20 @@ class Status(SensorEntity):
         self.async_write_ha_state()
 
     @property
+    def icon(self):
+        if self.key == "quality":
+            status = getattr(self, "_details", {}).get("status")
+            return {
+                "Einrichtung prüfen": "mdi:wrench",
+                "Messlücke": "mdi:database-alert-outline",
+                "Warten": "mdi:timer-sand",
+                "Lernphase": "mdi:brain",
+                "Beobachtung": "mdi:eye-outline",
+                "Gut": "mdi:check-circle-outline",
+            }.get(status, "mdi:database-search-outline")
+        return super().icon
+
+    @property
     def native_value(self):
         data = self.monitor.data
         if self.key == "quality":
