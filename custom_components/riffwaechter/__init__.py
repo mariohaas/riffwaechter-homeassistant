@@ -15,7 +15,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .live import capture, dashboard
-from .core import HOUR, evaluate, number, sample_time
+from .core import HOUR, evaluate, mark_major_intervention, number, sample_time
 
 DOMAIN = "riffwaechter"
 PLATFORMS = ["sensor", "button"]
@@ -108,7 +108,10 @@ class Monitor:
         if kind == "lime":
             self.data["lime_reset"] = now
             self.data["lime"] = "Unklar"
-        self.data["pause"] = max(self.data.get("pause", 0), now + 3 * HOUR)
+        if kind == "major":
+            mark_major_intervention(self.data, now)
+        else:
+            self.data["pause"] = max(self.data.get("pause", 0), now + 3 * HOUR)
         self.data["quality"] = "Wartung"
         self.data["reason"] = "Lernen nach Wartung pausiert"
         self.data["lime"] = "Unklar"
