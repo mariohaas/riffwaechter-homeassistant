@@ -331,3 +331,39 @@ async def test_numeric_history(hass, installed_component):
         assert float(hass.states.get(sensors[key]).state) == pytest.approx(value), key
     monitor.data = original
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_quality_categories(hass, installed_component):
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers.dispatcher import async_dispatcher_send
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from time import time
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    for entity, state in (("sensor.ph", "8"), ("sensor.co2", "450"), ("light.tank", "on")):
+        hass.states.async_set(entity, state)
+    entry = MockConfigEntry(domain="riffwaechter", title="Riffwächter",
+        data={"kh": "sensor.kh", "ph": "sensor.ph", "co2": "sensor.co2", "light": "light.tank",
+              "sources": [], "time_attr": "last_measurement_utc", "hourly": True},
+        options={"no_dosing": True})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = next(e.entity_id for e in er.async_entries_for_config_entry(
+        er.async_get(hass), entry.entry_id) if e.unique_id == entry.entry_id + "_quality")
+    state = hass.states.get(entity_id)
+    assert state.attributes["status"] == "Einrichtung prüfen"
+    assert "sensor.kh" in state.state
+    monitor = entry.runtime_data
+    original = monitor.data
+    monitor.data = {"hours": [{"t": int(time()), "phase": "Tag", "flags": []}]}
+    async_dispatcher_send(hass, monitor.signal)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.state.startswith("Lernphase")
+    assert "KH Tag 0/6" in state.attributes["lernfortschritt"]
+    assert state.attributes["kh_entitaet"] == "sensor.kh"
+    assert state.attributes["einrichtung_pruefen"] == []
+    monitor.data = original
+    assert await hass.config_entries.async_unload(entry.entry_id)

@@ -1,7 +1,13 @@
+from datetime import timedelta
+from time import time
+
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from . import tank_device
+from .quality import report
 
 
 UNITS = {"aw_delta": None, "consumption": "dKH", "expected": "dKH", "difference": "%",
@@ -62,12 +68,31 @@ class Status(SensorEntity):
         self._attr_unique_id = entry.entry_id + "_" + key
 
     async def async_added_to_hass(self):
+        update = self.async_write_ha_state
+        if self.key == "quality":
+            self._read_quality()
+            update = self._refresh_quality
+            self.async_on_remove(async_track_time_interval(
+                self.hass, update, timedelta(minutes=1)))
         self.async_on_remove(async_dispatcher_connect(
-            self.hass, self.monitor.signal, self.async_write_ha_state))
+            self.hass, self.monitor.signal, update))
+
+    def _read_quality(self):
+        monitor = self.monitor
+        self._quality, self._details = report(
+            monitor.data, monitor.cfg, monitor.entry.options, self.hass.states.get,
+            int(time()), self.hass.config.time_zone)
+
+    @callback
+    def _refresh_quality(self, now=None):
+        self._read_quality()
+        self.async_write_ha_state()
 
     @property
     def native_value(self):
         data = self.monitor.data
+        if self.key == "quality":
+            return self._quality
         if self.key == "aw_delta":
             last = (data.get("hours") or [{}])[-1]
             return None if data.get("kh_error") else last.get("aw_delta")
@@ -102,7 +127,7 @@ class Status(SensorEntity):
             cfg = self.monitor.cfg
             kh = self.hass.states.get(cfg["kh"])
             attr = cfg["time_attr"]
-            return {"kh_entitaet": cfg["kh"], "zeitattribut": attr,
+            return {**self._details, "kh_entitaet": cfg["kh"], "zeitattribut": attr,
                     "zeitstempel": (kh.last_updated.isoformat() if attr == "-"
                                     else kh.attributes.get(attr)) if kh else None}
         if self.key == "night_pattern":

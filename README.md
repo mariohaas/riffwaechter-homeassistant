@@ -66,3 +66,18 @@ Die konfigurierte KH-Entität muss direkt von AquaWiz kommen. Die Zuordnung läu
 Der Orientierungswert −0,30 ist kein Alarmgrenzwert. Der Riffwächter lernt für jede lokale Probenstunde und Lichtphase getrennt. Der Median aus mindestens drei früheren Vergleichstagen innerhalb der letzten 28 Tage ist die Referenz. Die doppelte Herbststunde zählt als ein Tag. Für Stunden ohne ausreichende Historie wird nur der Messwert angezeigt. Beispiel: Ein um 19 Uhr üblicher Wert von −0,40 ist abends unauffällig, kann aber morgens bei einer typischen Differenz von −0,30 auffallen.
 
 Die Sensorattribute enthalten die lokale Probenstunde, Vergleichstage, Untergrenze und Abweichung vom Stundenmedian. Ein Rückgang muss größer als 0,03 pH und größer als die dreifache mediane absolute Abweichung sein. Drei auffällige Werte unter den letzten vier Proben einschließlich der aktuellen innerhalb von vier Stunden bestätigen den Hinweis. Für eine zusätzliche gelbe Warnung muss außerdem der KH-Verbrauch aktuell und bei mindestens einer weiteren der vier Proben auffällig sein. ΔpH allein löst keine Eskalation aus. Diese Schwellen sind vorläufige Heuristiken. Die Attribute zeigen Rohwerte, Referenz, Phase, Probenzeit und Bestätigung.
+
+## Datenqualität ab 0.1.0-alpha.10
+
+Die Entität **Datenqualität** zeigt zuerst den wichtigsten Hinweis. In den Attributen stehen alle zutreffenden Meldungen je Kategorie. Die biologische Ampel bewertet das Becken separat.
+
+| Status | Bedeutung und nächster Schritt |
+| --- | --- |
+| Einrichtung prüfen | Zuordnung, Einheit, Zeitattribut oder Dosierweg im Zahnrad prüfen. Beim Start können Entitäten kurz fehlen. |
+| Messlücke | Eine Quelle ist nicht verfügbar oder lieferte zur Probenzeit keinen passenden Wert. Falls das wiederholt auftritt, die genannte Quelle prüfen. |
+| Warten | Der nächste Messpunkt, ein zweiter Zählerstand oder das Ende der Wartung steht aus. |
+| Lernphase | Die Referenzen werden aufgebaut. Für KH und pH zählen geeignete Intervalle der jeweils aktuellen Lichtphase. Für AquaWiz ΔpH zählen frühere Vergleichstage derselben Stunde. |
+| Beobachtung | Besonderheiten wie erhöhter Raum-CO₂-Wert, geschätzte Dosierung oder auffälliges ΔpH beachten. |
+| Gut | Derzeit keine offenen Datenhinweise. |
+
+Die Attribute `einrichtung_pruefen`, `messluecken`, `warten`, `lernfortschritt` und `beobachtung` trennen die Ursachen. Der Fortschritt zeigt vorhandene verwertbare Daten, keine garantierte Restzeit. Die Zuordnungen werden minütlich geprüft. Die Auswertung der letzten Probe bleibt bis zur nächsten gültigen Probe erhalten. Automationen mit Vergleichen auf die früheren Texte müssen angepasst werden. Für neue Automationen eignet sich das Attribut `status`.
