@@ -6,7 +6,7 @@ from . import tank_device
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(Event(entry, key, label) for key, label in {
         "water": "Wasserwechsel", "clean": "Technik gereinigt",
-        "lime": "Atemkalk gewechselt",
+        "lime": "Atemkalk gewechselt", "major": "Großer Eingriff",
         "reset": "Alles verlernen / Becken neu starten"}.items())
 
 
@@ -21,6 +21,7 @@ class Event(ButtonEntity):
             "water": "mdi:water-sync",
             "clean": "mdi:broom",
             "lime": "mdi:air-filter",
+            "major": "mdi:tools",
             "reset": "mdi:restart-alert",
         }[key]
         self._attr_name = "Riffwächter " + label
