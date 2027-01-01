@@ -80,3 +80,18 @@ class Quality(unittest.TestCase):
         self.assertIn("Messlücke", self.show()[0])
         self.data.update(quality="Warte auf erste neue Probe")
         self.assertIn("Warten", self.show()[0])
+
+    def test_dosing_resume_and_major_intervention(self):
+        self.data["dosing_regime"] = dict(mode="active", valid=True, daily=.4,
+            change="resume", changed_at=99500, until=186000)
+        text, details = self.show()
+        self.assertIn("Beobachtung", text)
+        self.assertIn("KH-Dosierung wieder aufgenommen", text)
+        self.assertEqual(details["kh_zugabe_24h_dkh"], .4)
+        self.assertEqual(details["referenzlernen_pausiert_bis_unix"], 186000)
+        self.data.update(major_at=99900, major_until=272700)
+        text, details = self.show()
+        self.assertIn("Großer Eingriff", text)
+        self.assertEqual(details["referenzlernen_pausiert_bis_unix"], 272700)
+        self.cfg.pop("co2")
+        self.assertTrue(self.show()[0].startswith("Einrichtung prüfen"))
