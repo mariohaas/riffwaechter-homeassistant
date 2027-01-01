@@ -18,7 +18,8 @@ def period(rows):
     start, end = rows[0], rows[-1]
     result = dict(start=start["t"], end=end["t"], evening=start["kh"], morning=end["kh"],
                   change=round(end["kh"] - start["kh"], 4), dose=None, net=None,
-                  confirmed=False, estimated=False)
+                  confirmed=False, estimated=False,
+                  learning_hold=any(r.get("learning_hold") for r in rows))
     if any(r["dose"] is None or "Sollmenge" in r["flags"] for r in rows[1:]):
         return result
     dose = 0
@@ -67,7 +68,8 @@ def dawn(model, item):
         return
     if item["confirmed"] and item["net"] < 0:
         recent = nights[-MIN_NIGHTS:]
-        if (len(recent) == MIN_NIGHTS and all(n["confirmed"] and n["net"] < 0 for n in recent)
+        if (len(recent) == MIN_NIGHTS and all(n["confirmed"] and n["net"] < 0 and not n.get("learning_hold")
+                         for n in recent)
                 and all(16*HOUR <= b["end"]-a["end"] <= 32*HOUR for a,b in zip(recent,recent[1:]))):
             model.setdefault("consuming_since", recent[0]["start"])
         recover(model)
@@ -89,6 +91,8 @@ def dusk(model, day):
     if not day or day["start"] != item["end"] or day["net"] is None:
         model["compensation"] = "Unbekannt"
         return
+    if day.get("learning_hold"):
+        item["learning_hold"] = True
     residual = round(item["net"] + day["net"], 4)
     item["residual"] = residual
     if residual < EPS:
@@ -106,10 +110,11 @@ def profile(model, now):
     recent = [n for n in model.get("nights", []) if now - n["end"] <= 28*24*HOUR]
     locked = "consuming_since" in model
     usable = [n for n in recent if n["start"] >= model.get("consuming_since", -1)
-              and n["net"] is not None and "warning" not in n
+              and n["net"] is not None and "warning" not in n and not n.get("learning_hold")
               and (n["net"] < EPS or n.get("balanced"))]
     model["count"] = len(usable)
-    model["observed"] = round(median(n["change"] for n in recent), 3) if len(recent) >= MIN_NIGHTS else None
+    observed = [n["change"] for n in recent if not n.get("learning_hold")]
+    model["observed"] = round(median(observed), 3) if len(observed) >= MIN_NIGHTS else None
     model["reference"] = None
     model["pattern"] = "Verbrauch" if locked else "Lernphase"
     if len(usable) >= MIN_NIGHTS:
@@ -127,7 +132,7 @@ def update_night(state, target=None):
     if model.get("last", -1) >= row["t"]:
         return
     model["last"] = row["t"]
-    if row["phase"] == "unbekannt" or row["maintenance"]:
+    if row["phase"] == "unbekannt" or row["maintenance"] or row.get("learning_hold"):
         model["forecast"] = {}
     if len(rows) < 2 or rows[-2]["phase"] == row["phase"]:
         return
@@ -154,7 +159,7 @@ def update_night(state, target=None):
     profile(model, row["t"])
     ref = model["reference"]
     if (new == "Nacht" and ref is not None and not model.get("level")
-            and row["kh"] is not None and not row["maintenance"]
+            and row["kh"] is not None and not row["maintenance"] and not row.get("learning_hold")
             and 2700 <= row["t"]-rows[-2]["t"] <= 4500
             and model.get("complete") and model["nights"][-1]["net"] is not None):
         morning = round(row["kh"] + ref, 3)
