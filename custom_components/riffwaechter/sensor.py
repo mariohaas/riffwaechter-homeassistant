@@ -1,11 +1,11 @@
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from . import tank_device
 
 
 UNITS = {"aw_delta": None, "consumption": "dKH", "expected": "dKH", "difference": "%",
-         "coverage": "h", "ph_delta": None, "observations": None}
+         "coverage": "h", "ph_delta": None, "observations": "h"}
 
 
 NIGHT = {
@@ -54,6 +54,10 @@ class Status(SensorEntity):
         self._attr_device_info = tank_device(entry)
         self.key = key
         self._attr_native_unit_of_measurement = UNITS.get(key)
+        # Unitless pH differences need an explicit numeric history marker.
+        # Stored hours are a rolling count, not a cumulative total.
+        if key in ("aw_delta", "ph_delta", "observations"):
+            self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_name = "Riffwächter " + label
         self._attr_unique_id = entry.entry_id + "_" + key
 

@@ -281,3 +281,53 @@ async def test_aquawiz_pair(hass, installed_component):
     assert paired_delta(hass, kh)["aw_delta"] == -.302
     publish("delta_ph", "-0.400", {**stamp, "ph": 7.9, "ph_o": 8.3})
     assert paired_delta(hass, kh)["aw_delta"] == -.4
+
+
+@pytest.mark.asyncio
+async def test_numeric_history(hass, installed_component):
+    """Check all sensors with and without data, including unitless pH deltas."""
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers.dispatcher import async_dispatcher_send
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    entry = MockConfigEntry(domain="riffwaechter", title="Riffwächter",
+        data={"kh": "sensor.kh", "sources": [], "time_attr": "last_measurement_utc",
+              "hourly": True})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    sensors = {r.unique_id.removeprefix(entry.entry_id + "_"): r.entity_id
+               for r in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+               if r.domain == "sensor"}
+    numeric = {"aw_delta": -.302, "ph_delta": -.051, "observations": 2,
+               "coverage": 24, "consumption": .6, "expected": .75, "difference": -20,
+               "night_change": -.2, "night_dose": 0, "night_use": .2,
+               "night_reference": -.23, "night_observed": -.21,
+               "night_morning": 7.6, "night_need": 0}
+    assert set(sensors) - set(numeric) == {
+        "bio", "quality", "lime", "pattern", "reason", "night_pattern", "night_compensation"}
+    for key, entity_id in sensors.items():
+        state = hass.states.get(entity_id)
+        attrs = state.attributes
+        assert ("state_class" in attrs or "unit_of_measurement" in attrs) == (key in numeric)
+        if key in ("aw_delta", "ph_delta", "observations"):
+            assert attrs["state_class"] == "measurement"
+        if key in ("aw_delta", "ph_delta"):
+            assert "unit_of_measurement" not in attrs
+        if key == "observations":
+            assert attrs["unit_of_measurement"] == "h"
+        elif key in numeric:
+            assert state.state == "unknown"
+    monitor = entry.runtime_data
+    original = monitor.data
+    monitor.data = dict(hours=[{"aw_delta": -.302}], observations=[{}, {}],
+        dashboard=dict(coverage=24, consumption=.6, expected=.75, difference=-20, ph_delta=-.051),
+        night=dict(complete=True, nights=[dict(change=-.2, dose=0, net=-.2)],
+                   reference=-.23, observed=-.21, forecast=dict(morning=7.6, need=0)))
+    async_dispatcher_send(hass, monitor.signal)
+    await hass.async_block_till_done()
+    for key, value in numeric.items():
+        assert float(hass.states.get(sensors[key]).state) == pytest.approx(value), key
+    monitor.data = original
+    assert await hass.config_entries.async_unload(entry.entry_id)
