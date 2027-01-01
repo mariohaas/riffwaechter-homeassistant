@@ -119,7 +119,7 @@ def report(data, cfg, options, lookup, now, zone):
         notes.append(f"Großer Eingriff – Referenzlernen bis {end} pausiert.")
     if dose_hold and regime.get("change") in changes:
         message = changes[regime["change"]]
-        if not regime.get("valid") or data.get("kh_error"):
+        if data.get("kh_error") or not (regime.get("valid") or regime.get("positive")):
             message = "Zuletzt: " + message
         end = datetime.fromtimestamp(regime["until"], ZoneInfo(zone)).strftime("%d.%m. %H:%M")
         notes.append(f"{message} – Referenzlernen bis {end} pausiert.")
@@ -185,8 +185,12 @@ def report(data, cfg, options, lookup, now, zone):
         "probenzeit_unix": last.get("t"), "lichtphase": phase,
         "dosierstatus": ("Keine relevante Zugabe" if regime.get("mode") == "paused"
                          else "Dosierung aktiv" if regime.get("mode") == "active"
-                         else "Unbekannt") if regime.get("valid") and not data.get("kh_error") else "Unbekannt",
+                         else "Unbekannt") if regime.get("valid") and not data.get("kh_error") else
+                        "Dosierung beobachtet (Tagesbilanz unvollständig)"
+                        if regime.get("positive") and not data.get("kh_error") else "Unbekannt",
         "kh_zugabe_24h_dkh": regime.get("daily") if not data.get("kh_error") else None,
+        "kh_zugabe_erfasst_dkh": regime.get("observed") if not data.get("kh_error") else None,
+        "dosierbilanz_stunden": round(regime.get("coverage", 0) / 3600, 2),
         "dosieraenderung": changes.get(regime.get("change")),
         "dosieraenderung_unix": regime.get("changed_at"),
         "referenzlernen_pausiert_bis_unix": max(
