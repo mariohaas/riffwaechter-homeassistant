@@ -313,3 +313,129 @@ class AquaDeltaTests(unittest.TestCase):
         self.assertEqual(result["aw_hour"], 2)
         self.assertEqual(result["aw_days"], 3)
         self.assertTrue(result["aw_low"])
+
+
+class DosingRegimeTests(unittest.TestCase):
+    def setUp(self):
+        self.state = {}
+        self.cfg = {"sources": [{"key": "pump", "kind": "dkh"}]}
+        self.t, self.kh, self.meter = 0, 10., 0.
+
+    def tick(self, dose=0., use=.025, **kwargs):
+        self.t += HOUR
+        self.kh += dose - use
+        self.meter += dose
+        evaluate(self.state, dict(t=self.t, kh=self.kh, meters={"pump": self.meter},
+            phase="Tag", ph=8.1, co2=550, **kwargs), self.cfg)
+        return self.state["hours"][-1]
+
+    def test_initial_pause_resume_no_false_alarm_and_relearn(self):
+        for _ in range(30):
+            self.tick()
+        self.assertEqual(self.state["dosing_regime"]["mode"], "paused")
+        self.assertEqual(self.state["bio"], "Grün")
+        old_reference = self.state["references"]["Tag"]["rate"]
+        # The same consumption, but now the KH is held constant.
+        for _ in range(4):
+            row = self.tick(dose=.025)
+        regime = self.state["dosing_regime"]
+        self.assertEqual(regime["change"], "resume")
+        self.assertEqual(regime["mode"], "active")
+        self.assertAlmostEqual(row["rate"], .025)
+        self.assertFalse(row["learn_rate"])
+        self.assertFalse(row["learn_ph"])
+        self.assertEqual(self.state["bio"], "Grün")
+        self.assertEqual(self.state["references"]["Tag"]["rate"], old_reference)
+        self.state = json.loads(json.dumps(self.state))
+        for _ in range(24):
+            row = self.tick(dose=.025)
+        self.assertTrue(row["learn_rate"])
+        self.assertFalse(row["learning_hold"])
+        self.assertEqual(self.state["dosing_regime"]["change"], "resume")
+
+    def test_daily_bolus_and_small_schedule_shift(self):
+        for i in range(100):
+            # One bolus delayed by one hour.
+            self.tick(dose=.6 if i in (0, 24, 49, 72, 96) else 0)
+        regime = self.state["dosing_regime"]
+        self.assertEqual(regime["mode"], "active")
+        self.assertNotIn("change", regime)
+        self.assertEqual(self.state["bio"], "Grün")
+
+    def test_pause_resume_and_major_amount_change(self):
+        for _ in range(50):
+            self.tick(dose=.025)
+        self.assertEqual(self.state["dosing_regime"]["mode"], "active")
+        for _ in range(30):
+            self.tick()
+        self.assertEqual(self.state["dosing_regime"]["change"], "pause")
+        for _ in range(4):
+            self.tick(dose=.025)
+        self.assertEqual(self.state["dosing_regime"]["change"], "resume")
+        for _ in range(26):
+            self.tick(dose=.025)
+        for _ in range(30):
+            self.tick(dose=.06, use=.06)
+        self.assertEqual(self.state["dosing_regime"]["change"], "increase")
+
+    def test_no_false_pause_after_measurement_gap(self):
+        for _ in range(50):
+            self.tick(dose=.025)
+        self.t += 2 * HOUR
+        for _ in range(10):
+            self.tick()
+        regime = self.state["dosing_regime"]
+        self.assertFalse(regime["valid"])
+        self.assertEqual(regime["mode"], "active")
+        self.assertNotIn("change", regime)
+
+    def test_no_actual_data_no_inferred_regime(self):
+        self.cfg = {"sources": [{"key": "plan", "kind": "plan", "daily": .6}]}
+        for _ in range(40):
+            self.tick()
+        self.assertNotIn("dosing_regime", self.state)
+
+    def test_alarms_continue_during_dosing_transition(self):
+        for _ in range(30):
+            self.tick()
+        for _ in range(4):
+            self.tick(dose=.025)
+        for _ in range(6):
+            row = self.tick(dose=.025, use=0)
+        self.assertTrue(row["learning_hold"])
+        self.assertTrue(row["low_kh"])
+        self.assertEqual(self.state["bio"], "Rot")
+
+    def test_major_intervention_retains_data_and_alarms(self):
+        from core import mark_major_intervention
+        for _ in range(30):
+            self.tick(dose=.025)
+        old = self.state["references"]["Tag"]["rate"]
+        self.state["night"] = {"reference": -.3, "forecast": {"need": .2}}
+        start = self.t + 10
+        mark_major_intervention(self.state, start)
+        self.assertEqual(len(self.state["hours"]), 30)
+        self.assertEqual(self.state["night"]["reference"], -.3)
+        self.assertNotIn("forecast", self.state["night"])
+        self.kh += .8  # abrupt water-change KH jump
+        for _ in range(4):
+            row = self.tick(dose=.025)
+            self.assertIsNone(row["rate"])
+        row = self.tick(dose=.025, use=0, aw_delta=-.3, aw_source="a")
+        self.assertAlmostEqual(row["rate"], 0)
+        self.assertTrue(row["learning_hold"])
+        self.assertFalse(row["learn_aw_delta"])
+        self.assertEqual(self.state["references"]["Tag"]["rate"], old)
+        for _ in range(5):
+            row = self.tick(dose=.025, use=0)
+        self.assertEqual(self.state["bio"], "Rot")
+        self.assertFalse(row["learn_rate"])
+        self.assertTrue(row["learning_hold"])
+
+    def test_upgrade_can_detect_resume_from_stored_data(self):
+        for _ in range(60):
+            self.tick()
+        self.state.pop("dosing_regime")
+        for _ in range(4):
+            self.tick(dose=.025)
+        self.assertEqual(self.state["dosing_regime"]["change"], "resume")
