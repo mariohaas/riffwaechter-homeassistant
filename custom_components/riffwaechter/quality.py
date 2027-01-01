@@ -102,9 +102,29 @@ def report(data, cfg, options, lookup, now, zone):
         waiting.append("Kanister aufgefüllt. Bilanz ab dem nächsten vollständigen Intervall.")
     if paused:
         end = datetime.fromtimestamp(data["pause"], ZoneInfo(zone)).strftime("%d.%m. %H:%M")
-        waiting.insert(0, f"Wartung – Lernen pausiert bis {end} Uhr.")
+        label = "Großer Eingriff" if data.get("major_at", 0) <= now < data.get("major_until", 0) else "Wartung"
+        waiting.insert(0, f"{label} – Bilanz pausiert bis {end} Uhr.")
     elif "Wartung" in flags or raw == "Wartung":
         waiting.append("Wartung beendet. Nächste neue Probe abwarten.")
+    major_until = data.get("major_until", 0)
+    major_active = data.get("major_at", 0) <= now < major_until
+    regime = data.get("dosing_regime", {})
+    dose_hold = regime.get("changed_at", 0) <= now < regime.get("until", 0)
+    changes = {"pause": "KH-Dosierpause erkannt",
+               "resume": "KH-Dosierung wieder aufgenommen",
+               "increase": "KH-Dosierung deutlich erhöht",
+               "decrease": "KH-Dosierung deutlich reduziert"}
+    if major_active:
+        end = datetime.fromtimestamp(major_until, ZoneInfo(zone)).strftime("%d.%m. %H:%M")
+        notes.append(f"Großer Eingriff – Referenzlernen bis {end} pausiert.")
+    if dose_hold and regime.get("change") in changes:
+        message = changes[regime["change"]]
+        if not regime.get("valid") or data.get("kh_error"):
+            message = "Zuletzt: " + message
+        end = datetime.fromtimestamp(regime["until"], ZoneInfo(zone)).strftime("%d.%m. %H:%M")
+        notes.append(f"{message} – Referenzlernen bis {end} pausiert.")
+    elif regime.get("valid") and regime.get("mode") == "paused" and not data.get("kh_error"):
+        notes.append("Keine relevante KH-Zugabe in den letzten 24 Stunden.")
     plan = any(s.get("kind") == "plan" for s in sources)
     if plan:
         notes.append("Nur Sollmenge für mindestens einen Dosierweg. KH-Referenz und KH-Alarm pausieren.")
@@ -143,7 +163,7 @@ def report(data, cfg, options, lookup, now, zone):
 
     groups = [("Einrichtung prüfen", check), ("Messlücke", gaps), ("Warten", waiting),
               ("Lernphase", learning), ("Beobachtung", notes)]
-    if plan or last.get("ventilation") or last.get("aw_confirmed"):
+    if major_active or dose_hold or plan or last.get("ventilation") or last.get("aw_confirmed"):
         groups[-2:] = [groups[-1], groups[-2]]
     status, messages = next(((name, items) for name, items in groups if items), ("Gut", []))
     text = status
@@ -163,4 +183,14 @@ def report(data, cfg, options, lookup, now, zone):
         "status": status, "einrichtung_pruefen": check, "messluecken": gaps,
         "warten": waiting, "lernfortschritt": learning, "beobachtung": notes,
         "probenzeit_unix": last.get("t"), "lichtphase": phase,
+        "dosierstatus": ("Keine relevante Zugabe" if regime.get("mode") == "paused"
+                         else "Dosierung aktiv" if regime.get("mode") == "active"
+                         else "Unbekannt") if regime.get("valid") and not data.get("kh_error") else "Unbekannt",
+        "kh_zugabe_24h_dkh": regime.get("daily") if not data.get("kh_error") else None,
+        "dosieraenderung": changes.get(regime.get("change")),
+        "dosieraenderung_unix": regime.get("changed_at"),
+        "referenzlernen_pausiert_bis_unix": max(
+            major_until if major_active else 0,
+            regime.get("until", 0) if dose_hold else 0) or None,
+        "letzter_grosser_eingriff_unix": data.get("major_at"),
     }
