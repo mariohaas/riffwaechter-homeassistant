@@ -4,8 +4,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from . import tank_device
 
 
-UNITS = {"aw_delta": "pH", "consumption": "dKH", "expected": "dKH", "difference": "%",
-         "coverage": "h", "ph_delta": "pH", "observations": None}
+UNITS = {"aw_delta": None, "consumption": "dKH", "expected": "dKH", "difference": "%",
+         "coverage": "h", "ph_delta": None, "observations": None}
 
 
 NIGHT = {
