@@ -19,11 +19,11 @@ class Nights(unittest.TestCase):
     def model(self):
         return self.state["night"]
 
-    def step(self, phase, change=0, dose=0, maintenance=False):
+    def step(self, phase, change=0, dose=0, maintenance=False, hold=False):
         self.kh += change
         self.t += HOUR
         self.state["hours"].append(dict(phase=phase, t=self.t, kh=self.kh,
-            dose=dose, flags=[], maintenance=maintenance))
+            dose=dose, flags=[], maintenance=maintenance, learning_hold=hold))
         update_night(self.state, 7.5)
 
     def cycle(self, delta, day=None, dose=0):
@@ -98,3 +98,18 @@ class Nights(unittest.TestCase):
         previous = json.dumps(self.model)
         update_night(self.state, 7.5)
         self.assertEqual(previous, json.dumps(self.model))
+
+    def test_transition_nights_remain_observable_without_training(self):
+        for _ in range(3):
+            self.cycle(-.3)
+        self.assertEqual(self.model["reference"], -.3)
+        old_count = self.model["count"]
+        for _ in range(2):
+            for i in range(12):
+                self.step("Nacht" if i < 11 else "Tag", .2/12, hold=True)
+            for i in range(12):
+                self.step("Tag" if i < 11 else "Nacht", -.2/12, hold=True)
+        self.assertEqual(self.model["level"], "Rot")
+        self.assertEqual(self.model["count"], old_count)
+        self.assertEqual(self.model["reference"], -.3)
+        self.assertFalse(self.model["forecast"])
