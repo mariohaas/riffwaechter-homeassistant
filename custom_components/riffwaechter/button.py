@@ -17,6 +17,12 @@ class Event(ButtonEntity):
         self.monitor = entry.runtime_data
         self._attr_device_info = tank_device(entry)
         self.key = key
+        self._attr_icon = {
+            "water": "mdi:water-sync",
+            "clean": "mdi:broom",
+            "lime": "mdi:air-filter",
+            "reset": "mdi:restart-alert",
+        }[key]
         self._attr_name = "Riffwächter " + label
         self._attr_unique_id = entry.entry_id + "_event_" + key
 
