@@ -39,15 +39,25 @@ async def test_setup_reload(hass, installed_component):
     await hass.async_block_till_done()
     entry = result["result"]
     assert entry.state is config_entries.ConfigEntryState.LOADED
-    assert len(hass.states.async_entity_ids("button")) == 4
+    assert len(hass.states.async_entity_ids("button")) == 5
     assert len(hass.states.async_entity_ids("sensor")) >= 5
-    await hass.services.async_call("button", "press", {
-        "entity_id": hass.states.async_entity_ids("button")[0]}, blocking=True)
+    from homeassistant.helpers import entity_registry as er
+    water = er.async_get(hass).async_get_entity_id("button", "riffwaechter", entry.entry_id + "_event_water")
+    assert water is not None
+    await hass.services.async_call("button", "press", {"entity_id": water}, blocking=True)
     await hass.async_block_till_done()
     assert len(entry.runtime_data.data["events"]) == 1
+    major = er.async_get(hass).async_get_entity_id("button", "riffwaechter", entry.entry_id + "_event_major")
+    assert major is not None
+    assert hass.states.get(major).attributes["icon"] == "mdi:tools"
+    await hass.services.async_call("button", "press", {"entity_id": major}, blocking=True)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.data["events"][-1][1] == "major"
+    assert entry.runtime_data.data["major_until"] - entry.runtime_data.data["major_at"] == 48 * 3600
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert len(entry.runtime_data.data["events"]) == 1
+    assert len(entry.runtime_data.data["events"]) == 2
+    assert entry.runtime_data.data["major_until"] > entry.runtime_data.data["major_at"]
     assert len(entry.runtime_data.data["hours"]) == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -239,7 +249,7 @@ async def test_device_upgrade_and_isolation(hass, installed_component):
         before = {}
         for attempt in range(2):
             entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-            assert len(entities) == 25
+            assert len(entities) == 26
             assert {e.device_id for e in entities} == {device.id}
             current = {e.unique_id: e.entity_id for e in entities}
             assert legacy.items() <= current.items()
