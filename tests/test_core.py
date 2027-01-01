@@ -439,3 +439,21 @@ class DosingRegimeTests(unittest.TestCase):
         for _ in range(4):
             self.tick(dose=.025)
         self.assertEqual(self.state["dosing_regime"]["change"], "resume")
+
+    def test_resume_after_midnight_counter_reset(self):
+        for _ in range(60):
+            self.tick()
+        self.tick(dose=.025)
+        self.tick(dose=.025)
+        self.meter = 0  # daily cumulative counter resets
+        row = self.tick(dose=.025)
+        self.assertIn("Zählerreset", row["flags"])
+        self.assertIsNone(self.state["dosing_regime"]["daily"])
+        self.state.pop("dosing_regime")  # also works with an upgrade here
+        for _ in range(3):
+            self.tick(dose=.025)
+        r = self.state["dosing_regime"]
+        self.assertEqual(r["change"], "resume")
+        self.assertIsNone(r["daily"])
+        self.assertGreaterEqual(r["observed"], .05)
+        self.assertEqual(r["mode"], "active")
