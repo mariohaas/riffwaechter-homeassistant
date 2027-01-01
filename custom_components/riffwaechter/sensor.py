@@ -100,7 +100,32 @@ class Status(SensorEntity):
                 "Beobachtung": "mdi:eye-outline",
                 "Gut": "mdi:check-circle-outline",
             }.get(status, "mdi:database-search-outline")
-        return super().icon
+        if self.key == "bio":
+            return {"Grün": "mdi:check-circle-outline",
+                    "Gelb": "mdi:alert-outline",
+                    "Rot": "mdi:alert-circle-outline"}.get(self.native_value, "mdi:traffic-light")
+        return {
+            "night_pattern": "mdi:weather-night",
+            "night_compensation": "mdi:weather-sunny",
+            "night_change": "mdi:chart-line",
+            "night_dose": "mdi:water-plus",
+            "night_use": "mdi:water-minus",
+            "night_reference": "mdi:chart-timeline-variant",
+            "night_observed": "mdi:chart-bell-curve",
+            "night_morning": "mdi:weather-sunset-up",
+            "night_need": "mdi:calculator",
+            "aw_delta": "mdi:delta",
+            "bio": "mdi:traffic-light",
+            "lime": "mdi:air-filter",
+            "pattern": "mdi:chart-timeline-variant",
+            "reason": "mdi:information-outline",
+            "consumption": "mdi:water-minus",
+            "expected": "mdi:chart-line",
+            "difference": "mdi:percent",
+            "ph_delta": "mdi:ph",
+            "coverage": "mdi:clock-check-outline",
+            "observations": "mdi:database-clock-outline",
+        }.get(self.key, "mdi:information-outline")
 
     @property
     def native_value(self):
