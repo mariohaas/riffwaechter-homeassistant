@@ -256,21 +256,10 @@ class Monitor:
 
 
 async def async_setup_entry(hass, entry):
-    from pathlib import Path
     import logging
     try:
-        from homeassistant.components.http import StaticPathConfig
-        from homeassistant.components.frontend import add_extra_js_url
-        url = "/riffwaechter/feedback-card.js"
-        if url not in hass.data:
-            hass.data[url] = True
-            try:
-                await hass.http.async_register_static_paths([
-                    StaticPathConfig(url, str(Path(__file__).with_name("feedback-card.js")), False)])
-                add_extra_js_url(hass, url + "?v=15")
-            except Exception:
-                hass.data.pop(url, None)
-                raise
+        from .dashboard import setup_card
+        await setup_card(hass)
     except Exception:
         logging.getLogger(__name__).exception("Dashboard-Karte konnte nicht geladen werden")
     monitor = entry.runtime_data = Monitor(hass, entry)

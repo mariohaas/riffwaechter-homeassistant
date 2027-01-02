@@ -109,13 +109,13 @@ Unter **Diagnose** findest du drei Sensoren.
 
 ## Rückmeldungen ab 0.1.0-alpha.15
 
-Nach dem Update Home Assistant neu starten und das Dashboard neu laden. Unter „Karte hinzufügen“ die Karte „Riffwächter – Rückmeldungen“ wählen. Das JavaScript wird automatisch eingebunden. Alternativ eine manuelle Karte anlegen.
+Nach dem Update Home Assistant neu starten und das Dashboard neu laden. Unter „Karte hinzufügen“ die Karte „Riffwächter – Rückmeldungen“ wählen. Bei über die Oberfläche verwalteten Ressourcen wird das JavaScript ab alpha.16 automatisch als Lovelace-Modul eingetragen. Bei YAML-Ressourcen das unten genannte Modul selbst ergänzen. Alternativ eine manuelle Karte anlegen.
 
 ```yaml
 type: custom:riffwaechter-feedback-card
 ```
 
-Bei mehreren Becken zusätzlich unter `entity` die Entitäts-ID des gewünschten Sensors „Offene Vermutungen“ angeben. Falls die automatische Registrierung ausfällt, das Modul `/riffwaechter/feedback-card.js?v=15` als Dashboard-Ressource eintragen, sofern der statische Pfad verfügbar ist.
+Bei mehreren Becken zusätzlich unter `entity` die Entitäts-ID des gewünschten Sensors „Offene Vermutungen“ angeben. Falls die automatische Registrierung ausfällt, das Modul `/riffwaechter/feedback-card.js?v=16` als Dashboard-Ressource eintragen, sofern der statische Pfad verfügbar ist.
 
 - Die Karte zeigt offene Fälle und den Verlauf. Bestätigen, Verwerfen oder sechs Stunden zurückstellen. Im Verlauf kann die Entscheidung geändert werden. Am Gerät dafür „Vermutung auswählen“ und die drei Tasten verwenden. Die Auswahl am Gerät gilt für alle Nutzer. Die Karte adressiert Ereignis und Version direkt.
 - Die letzten 35 Fälle bleiben maximal 1095 Tage erhalten, je Fall bis zu zehn Entscheidungen. Das schließt offene Fälle ein. Die Einschätzung ist heuristisch. Ähnliche bestätigte Kalibrierdauern und Offset-Sprünge erhöhen die Sicherheit nach mindestens drei Rückmeldungen. Häufige Ablehnungen senken sie. Warnungen bleiben unabhängig davon aktiv.
