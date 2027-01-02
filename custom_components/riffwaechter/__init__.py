@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
 
 from .night import update_night
-from .aquawiz import paired_delta
+from .aquawiz import paired_delta, offset_inputs
 
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -15,7 +15,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .live import capture, dashboard
-from .core import HOUR, evaluate, mark_major_intervention, number, sample_time
+from .core import HOUR, evaluate, mark_major_intervention, number, sample_time, ph_correction
 
 DOMAIN = "riffwaechter"
 PLATFORMS = ["sensor", "button"]
@@ -138,7 +138,26 @@ class Monitor:
         context["schedule"] = active(self.read("schedule"))
         context["extra"] = {k: number(self.read(k)) for k in
                             ("no3", "po4", "salinity", "calcium")}
+        source, current, result, original = offset_inputs(self.hass, cfg)
+        context.update(rm_source=source, rm_ph=current)
         history.append(context)
+        hour = None
+        if result:
+            try:
+                stamp_time = sample_time(str(result), self.hass.config.time_zone, False)
+                if stamp_time <= t:
+                    hour = sample_time(str(result), self.hass.config.time_zone, True)
+            except (ValueError, TypeError, OverflowError):
+                pass
+        pair, corrected = ph_correction(history, t, source, cfg["kh"], current,
+                                        data.get("ph_pair"), hour, original)
+        status = ("ReefManager-pH auswählen" if not source else
+                  "ReefManager-pH nicht verfügbar" if current is None else
+                  "Warte auf passendes Messpaar" if not pair else "Aktuell")
+        if (pair, corrected, status, source) != (data.get("ph_pair"), data.get("ph_corrected"),
+                                               data.get("ph_status"), data.get("rm_source")):
+            data.update(ph_pair=pair, ph_corrected=corrected, ph_status=status, rm_source=source)
+            self.save()
         context["phase"] = phase_at(history, context["schedule"])
         history[:] = [r for r in history if t - r["t"] <= 3 * HOUR]
         self.buffer.async_delay_save(lambda: self.history, 5)

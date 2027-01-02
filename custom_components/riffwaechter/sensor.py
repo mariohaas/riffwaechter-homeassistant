@@ -44,6 +44,8 @@ def night_value(data, key):
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(Status(entry, key, label) for key, label in {
         **{"night_" + k: label for k, label in NIGHT.items()},
+        "ph_offset": "pH-Offset",
+        "ph_corrected": "ReefManager pH korrigiert",
         "aw_delta": "AquaWiz ΔpH",
         "bio": "Biologische Ampel", "quality": "Datenqualität", "lime": "Atemkalk",
         "pattern": "Dosiermuster", "reason": "Bewertungshinweis",
@@ -62,7 +64,7 @@ class Status(SensorEntity):
         self._attr_native_unit_of_measurement = UNITS.get(key)
         # Unitless pH differences need an explicit numeric history marker.
         # Stored hours are a rolling count, not a cumulative total.
-        if key in ("aw_delta", "ph_delta", "observations"):
+        if key in ("ph_offset", "ph_corrected", "aw_delta", "ph_delta", "observations"):
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_name = "Riffwächter " + label
         self._attr_unique_id = entry.entry_id + "_" + key
@@ -114,6 +116,8 @@ class Status(SensorEntity):
             "night_observed": "mdi:chart-bell-curve",
             "night_morning": "mdi:weather-sunset-up",
             "night_need": "mdi:calculator",
+            "ph_offset": "mdi:plus-minus",
+            "ph_corrected": "mdi:ph",
             "aw_delta": "mdi:delta",
             "bio": "mdi:traffic-light",
             "lime": "mdi:air-filter",
@@ -130,6 +134,10 @@ class Status(SensorEntity):
     @property
     def native_value(self):
         data = self.monitor.data
+        if self.key == "ph_offset":
+            return data.get("ph_pair", {}).get("offset")
+        if self.key == "ph_corrected":
+            return data.get("ph_corrected")
         if self.key == "quality":
             return self._quality
         if self.key == "aw_delta":
@@ -149,6 +157,13 @@ class Status(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key in ("ph_offset", "ph_corrected"):
+            data = self.monitor.data
+            pair = data.get("ph_pair", {})
+            return {"status": data.get("ph_status"), "quelle": data.get("rm_source"),
+                    "probe_unix": pair.get("hour"), "erfasst_unix": pair.get("captured"),
+                    "aquawiz_ph": pair.get("aquawiz"), "reefmanager_ph": pair.get("reefmanager"),
+                    "offset": pair.get("offset")}
         if self.key == "aw_delta":
             last = (self.monitor.data.get("hours") or [{}])[-1]
             ref, value = last.get("aw_reference"), last.get("aw_delta")

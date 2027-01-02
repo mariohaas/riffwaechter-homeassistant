@@ -85,3 +85,12 @@ Die Entität **Datenqualität** zeigt zuerst den wichtigsten Hinweis. In den Att
 | Gut | Derzeit keine offenen Datenhinweise. |
 
 Die Attribute `einrichtung_pruefen`, `messluecken`, `warten`, `lernfortschritt` und `beobachtung` trennen die Ursachen. Der Fortschritt zeigt vorhandene verwertbare Daten, keine garantierte Restzeit. Die Zuordnungen werden minütlich geprüft. Die Auswertung der letzten Probe bleibt bis zur nächsten gültigen Probe erhalten. Automationen mit Vergleichen auf die früheren Texte müssen angepasst werden. Für neue Automationen eignet sich das Attribut `status`.
+
+## pH-Offset ab 0.1.0-alpha.13
+
+Als KH-Quelle die AquaWiz-Alkalinität verwenden. Bei genau einem ReefManager wird der pH-Sensor automatisch erkannt. Bei mehreren Geräten unter „Konfigurieren“ den rohen ReefManager-pH auswählen. „Originalwasser-pH“ bleibt unverändert.
+
+- **pH-Offset** = AquaWiz-pH des Originalwassers minus ReefManager-pH zur vollen Stunde. Der nächstgelegene Minutenwert darf höchstens 60 Sekunden abweichen. Die Stunde ergibt sich aus dem AquaWiz-Messzeitstempel. KH und pH müssen vom gleichen Gerät und Messzeitpunkt stammen.
+- **ReefManager pH korrigiert** = aktueller ReefManager-pH plus letzter gültiger Offset. Beide Sensoren zeigen die Messpaarung in ihren Attributen. Ohne aktuellen Rohwert bleibt der korrigierte Wert unbekannt. Zwei Stunden nach der Probenstunde verfällt das Paar.
+
+Nach Installation auf die nächste volle Stunde und das zugehörige Ergebnis warten. Wenn das Gerät nur die Abschlusszeit meldet und die Messung über die Stundengrenze hinaus dauert, lässt sich die tatsächliche Entnahmestunde daraus nicht sicher ermitteln. Die Korrektur dient nur der Anzeige. Geräte, Lernwerte und Warnlogik bleiben unverändert.

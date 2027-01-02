@@ -8,6 +8,7 @@
         "data": {
           "kh": "Karbonathärte (dKH)",
           "ph": "Originalwasser-pH",
+          "reefmanager_ph": "ReefManager-pH (leer lassen für automatische Auswahl)",
           "co2": "Raum-CO₂ (ppm)",
           "light": "HydraBridge – Licht aktiv oder Leistung",
           "schedule": "Lichtzeitplan (an/aus)",
@@ -54,6 +55,7 @@
         "data": {
           "kh": "Karbonathärte (dKH)",
           "ph": "Originalwasser-pH",
+          "reefmanager_ph": "ReefManager-pH (leer lassen für automatische Auswahl)",
           "co2": "Raum-CO₂ (ppm)",
           "light": "HydraBridge – Licht aktiv oder Leistung",
           "schedule": "Lichtzeitplan (an/aus)",

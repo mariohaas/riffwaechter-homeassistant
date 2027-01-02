@@ -457,3 +457,29 @@ class DosingRegimeTests(unittest.TestCase):
         self.assertIsNone(r["daily"])
         self.assertGreaterEqual(r["observed"], .05)
         self.assertEqual(r["mode"], "active")
+
+
+class Offset(unittest.TestCase):
+    def match(self, now=6240, source="rm", current=8.12, previous=None, hour=3600, ph=8.05):
+        from core import ph_correction
+        history = [dict(t=t, rm_source="rm", rm_ph=p)
+                   for t, p in [(3580, 7.99), (3640, 8.0), (6240, 8.12), (7200, 8.2)]]
+        return ph_correction(history, now, source, "kh", current, previous, hour, ph)
+
+    def test_correct_live_value(self):
+        pair, corrected = self.match()
+        self.assertEqual((pair["offset"], corrected), (.06, 8.18))
+        self.assertEqual(self.match(previous=pair, current=8.2, ph=None), (pair, 8.26))
+
+    def test_delayed_and_out_of_order(self):
+        self.assertEqual(self.match(now=8000)[1], 8.18)
+        pair, value = self.match(now=9900, hour=7200)
+        self.assertEqual(value, 7.97)
+        self.assertEqual(self.match(now=9900, previous=pair)[0], pair)
+
+    def test_missing_and_expired(self):
+        pair, _ = self.match()
+        for change in (dict(source="other", previous=pair), dict(now=10800, previous=pair),
+                       dict(hour=0), dict(hour=7200), dict(ph=None), dict(ph=0)):
+            self.assertEqual(self.match(**change), ({}, None))
+        self.assertEqual(self.match(previous=pair, current=None), (pair, None))

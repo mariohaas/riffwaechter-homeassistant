@@ -17,7 +17,7 @@ def fields():
     entity = selector.EntitySelector()
     return vol.Schema({
         vol.Required("kh"): entity,
-        **{vol.Optional(k): entity for k in ("ph", "co2", "light", "schedule",
+        **{vol.Optional(k): entity for k in ("reefmanager_ph", "ph", "co2", "light", "schedule",
                                              "no3", "po4", "salinity", "calcium")},
         vol.Required("time_attr", default="last_measurement_utc"): str,
         vol.Required("hourly", default=True): bool,

@@ -449,3 +449,25 @@ def evaluate(state, sample, cfg):
     while rows and rows[0]["t"] <= t - 365 * DAY:
         rows.pop(0)
     return True
+
+
+def ph_correction(history, now, source, instrument, current, previous, hour, original):
+    """Match only the same tank and the sampling hour, independent of result arrival."""
+    pair = previous or {}
+    if (not source or pair.get("source") != source or pair.get("kh") != instrument
+            or not 0 <= now - pair.get("hour", -7200) < 7200):
+        pair = {}
+    if (source and hour is not None and 0 <= now - hour < 7200
+            and hour > pair.get("hour", -1) and original is not None and 5 < original < 11):
+        candidates = [r for r in history if r.get("rm_source") == source
+                      and abs(r["t"] - hour) <= 60 and r.get("rm_ph") is not None
+                      and 5 < r["rm_ph"] < 11]
+        if candidates:
+            row = min(candidates, key=lambda r: abs(r["t"] - hour))
+            pair = dict(source=source, kh=instrument, hour=hour, captured=row["t"],
+                        reefmanager=row["rm_ph"], aquawiz=original,
+                        offset=round(original - row["rm_ph"], 4))
+    corrected = None
+    if pair and current is not None and 5 < current < 11:
+        corrected = round(current + pair["offset"], 4)
+    return pair, corrected

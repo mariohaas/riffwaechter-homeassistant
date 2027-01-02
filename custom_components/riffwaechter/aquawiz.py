@@ -38,3 +38,30 @@ def paired_delta(hass, kh):
     if ph is None or ph_o is None or not (5 < ph < 11 and 5 < ph_o < 11):
         return source
     return {**source, "aw_delta": round(ph - ph_o, 4), "aw_ph": ph, "aw_ph_o": ph_o}
+
+
+def offset_inputs(hass, cfg):
+    """Find the raw ReefManager pH and same-result AquaWiz original water pH."""
+    registry = er.async_get(hass)
+    sources = []
+    for entry in hass.config_entries.async_entries("reefmanager"):
+        entity = registry.async_get_entity_id("sensor", "reefmanager", entry.entry_id + "_ph")
+        if entity:
+            sources.append(entity)
+    source = cfg.get("reefmanager_ph") or (sources[0] if len(sources) == 1 else None)
+    if source not in sources:
+        source = None
+    raw = hass.states.get(source) if source else None
+    current = number(raw.state) if raw else None
+    anchor = registry.async_get(cfg["kh"])
+    kh = hass.states.get(cfg["kh"])
+    if (anchor and anchor.platform == "aquawiz" and anchor.unique_id.endswith("_alkalinity")
+            and kh and number(kh.state) is not None):
+        stamp = kh.attributes.get("last_measurement_utc")
+        key = anchor.unique_id.removesuffix("_alkalinity") + "_ph"
+        entity = registry.async_get_entity_id("sensor", "aquawiz", key)
+        ph = hass.states.get(entity) if entity else None
+        if (stamp and ph and registry.async_get(entity).config_entry_id == anchor.config_entry_id
+                and ph.attributes.get("last_measurement_utc") == stamp):
+            return source, current, stamp, number(ph.state)
+    return source, current, None, None
