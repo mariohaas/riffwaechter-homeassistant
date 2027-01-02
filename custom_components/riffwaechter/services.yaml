@@ -1,0 +1,23 @@
+rueckmeldung:
+  name: Vermutung bewerten
+  description: Bewertet ein bestimmtes Ereignis über den Sensor Offene Vermutungen.
+  target:
+    entity:
+      integration: riffwaechter
+      domain: sensor
+  fields:
+    event:
+      required: true
+      selector:
+        text:
+    revision:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 1000000
+    action:
+      required: true
+      selector:
+        select:
+          options: ["yes", "no", "later"]

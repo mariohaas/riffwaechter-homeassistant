@@ -466,23 +466,27 @@ class Offset(unittest.TestCase):
                    for t, p in [(3580, 7.99), (3640, 8.0), (6240, 8.12), (7200, 8.2)]]
         return ph_correction(history, now, source, "kh", current, previous, hour, ph)
 
-    def test_correct_live_value(self):
-        pair, corrected = self.match()
-        self.assertEqual((pair["offset"], corrected), (.06, 8.18))
-        self.assertEqual(self.match(previous=pair, current=8.2, ph=None), (pair, 8.26))
+    def test_signed(self):
+        from feedback import signed
+        self.assertEqual(self.match()["offset"], -.06)
+        self.assertEqual(signed(self.match(ph=8.19)["offset"]), "-0,2")
+        self.assertEqual(signed(self.match(ph=7.79)["offset"]), "+0,2")
+        pair = self.match()
+        pair["offset"] = .06
+        self.assertEqual(self.match(previous=pair, ph=None)["offset"], -.06)
 
     def test_delayed_and_out_of_order(self):
-        self.assertEqual(self.match(now=8000)[1], 8.18)
-        pair, value = self.match(now=9900, hour=7200)
-        self.assertEqual(value, 7.97)
-        self.assertEqual(self.match(now=9900, previous=pair)[0], pair)
+        self.assertEqual(self.match(now=8000)["offset"], -.06)
+        pair = self.match(now=9900, hour=7200)
+        self.assertEqual(pair["offset"], .15)
+        self.assertEqual(self.match(now=9900, previous=pair), pair)
 
     def test_missing_and_expired(self):
-        pair, _ = self.match()
+        pair = self.match()
         for change in (dict(source="other", previous=pair), dict(now=10800, previous=pair),
                        dict(hour=0), dict(hour=7200), dict(ph=None), dict(ph=0)):
-            self.assertEqual(self.match(**change), ({}, None))
-        self.assertEqual(self.match(previous=pair, current=None), (pair, None))
+            self.assertEqual(self.match(**change), {})
+        self.assertEqual(self.match(previous=pair, current=None), pair)
 
 
 class Retention(unittest.TestCase):

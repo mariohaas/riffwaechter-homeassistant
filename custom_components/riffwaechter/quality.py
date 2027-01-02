@@ -107,6 +107,8 @@ def report(data, cfg, options, lookup, now, zone):
     elif "Wartung" in flags or raw == "Wartung":
         waiting.append("Wartung beendet. Nächste neue Probe abwarten.")
     major_until = data.get("major_until", 0)
+    if data.get("review_major") is not None:
+        major_until = max(major_until, data["review_major"] + 48*3600)
     major_active = data.get("major_at", 0) <= now < major_until
     regime = data.get("dosing_regime", {})
     dose_hold = regime.get("changed_at", 0) <= now < regime.get("until", 0)

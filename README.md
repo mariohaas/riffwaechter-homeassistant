@@ -86,12 +86,12 @@ Die Entität **Datenqualität** zeigt zuerst den wichtigsten Hinweis. In den Att
 
 Die Attribute `einrichtung_pruefen`, `messluecken`, `warten`, `lernfortschritt` und `beobachtung` trennen die Ursachen. Der Fortschritt zeigt vorhandene verwertbare Daten, keine garantierte Restzeit. Die Zuordnungen werden minütlich geprüft. Die Auswertung der letzten Probe bleibt bis zur nächsten gültigen Probe erhalten. Automationen mit Vergleichen auf die früheren Texte müssen angepasst werden. Für neue Automationen eignet sich das Attribut `status`.
 
-## pH-Offset ab 0.1.0-alpha.13
+## pH-Offset ab 0.1.0-alpha.15
 
 Als KH-Quelle die AquaWiz-Alkalinität verwenden. Bei genau einem ReefManager wird der pH-Sensor automatisch erkannt. Bei mehreren Geräten unter „Konfigurieren“ den rohen ReefManager-pH auswählen. „Originalwasser-pH“ bleibt unverändert.
 
-- **pH-Offset** = AquaWiz-pH des Originalwassers minus ReefManager-pH zur vollen Stunde. Der nächstgelegene Minutenwert darf höchstens 60 Sekunden abweichen. Die Stunde ergibt sich aus dem AquaWiz-Messzeitstempel. KH und pH müssen vom gleichen Gerät und Messzeitpunkt stammen.
-- **ReefManager pH korrigiert** = aktueller ReefManager-pH plus letzter gültiger Offset. Beide Sensoren zeigen die Messpaarung in ihren Attributen. Ohne aktuellen Rohwert bleibt der korrigierte Wert unbekannt. Zwei Stunden nach der Probenstunde verfällt das Paar.
+- **pH-Offset** = ReefManager-pH zur vollen Stunde minus AquaWiz-pH des Originalwassers. Der nächstgelegene Minutenwert darf höchstens 60 Sekunden abweichen. Die Stunde ergibt sich aus dem AquaWiz-Messzeitstempel. KH und pH müssen vom gleichen Gerät und Messzeitpunkt stammen.
+- **AquaWiz Offset eingeben** zeigt dieselbe Differenz mit Vorzeichen. Bei 7,80 im Becken und 8,00 im AquaWiz beträgt die zusätzliche Eingabe −0,20. Nur einmal pro frischer Messung anwenden. Nach zwei Stunden verfällt das Messpaar. Der bisherige korrigierte Sensor entfällt. Alte Verlaufspunkte des numerischen Offsets hatten das umgekehrte Vorzeichen.
 
 Nach Installation auf die nächste volle Stunde und das zugehörige Ergebnis warten. Wenn das Gerät nur die Abschlusszeit meldet und die Messung über die Stundengrenze hinaus dauert, lässt sich die tatsächliche Entnahmestunde daraus nicht sicher ermitteln. Die Korrektur dient nur der Anzeige. Geräte, Lernwerte und Warnlogik bleiben unverändert.
 
@@ -106,3 +106,19 @@ Unter **Diagnose** findest du drei Sensoren.
 - **Speicherbedarf** summiert die Dateigrößen von Hauptspeicherdatei und Minutenpuffer in MB (1 MB = 1.000.000 Bytes). Erste Abfrage nach zehn Sekunden, danach alle fünf Minuten. Bei fehlenden Dateien bleibt der Wert unbekannt.
 - **Ältester gespeicherter Messwert** zeigt den frühesten Einzelwert aus Minutenpuffer und Stundenarchiven. Tagesstatistiken zählen separat.
 - **Letzte automatische Speicherbereinigung** zeigt den letzten Prüflauf, auch wenn keine Daten abgelaufen waren.
+
+## Rückmeldungen ab 0.1.0-alpha.15
+
+Nach dem Update Home Assistant neu starten und das Dashboard neu laden. Unter „Karte hinzufügen“ die Karte „Riffwächter – Rückmeldungen“ wählen. Das JavaScript wird automatisch eingebunden. Alternativ eine manuelle Karte anlegen.
+
+```yaml
+type: custom:riffwaechter-feedback-card
+```
+
+Bei mehreren Becken zusätzlich unter `entity` die Entitäts-ID des gewünschten Sensors „Offene Vermutungen“ angeben. Falls die automatische Registrierung ausfällt, das Modul `/riffwaechter/feedback-card.js?v=15` als Dashboard-Ressource eintragen, sofern der statische Pfad verfügbar ist.
+
+- Die Karte zeigt offene Fälle und den Verlauf. Bestätigen, Verwerfen oder sechs Stunden zurückstellen. Im Verlauf kann die Entscheidung geändert werden. Am Gerät dafür „Vermutung auswählen“ und die drei Tasten verwenden. Die Auswahl am Gerät gilt für alle Nutzer. Die Karte adressiert Ereignis und Version direkt.
+- Die letzten 35 Fälle bleiben maximal 1095 Tage erhalten, je Fall bis zu zehn Entscheidungen. Das schließt offene Fälle ein. Die Einschätzung ist heuristisch. Ähnliche bestätigte Kalibrierdauern und Offset-Sprünge erhöhen die Sicherheit nach mindestens drei Rückmeldungen. Häufige Ablehnungen senken sie. Warnungen bleiben unabhängig davon aktiv.
+- Beim abrupten Abfall um mindestens 0,45 auf pH 4 oder 7 (je ±0,5) wartet die Erkennung auf die Rückkehr zum Ausgangsbereich innerhalb von 30 Minuten und fünf Minuten Stabilisierung. Währenddessen entfällt die betroffene Offset-Probe. Verwerfen gibt sie zur erneuten Berechnung frei, solange Messpaar und Minutenpuffer noch vorliegen. Ohne Rückkehr endet die Quarantäne. Die Rohwerte der Geräte bleiben erhalten.
+- Ein Offset-Sprung um mindestens 0,08 auf ±0,04 oder ein Sprung um mindestens 0,15 ist ein Hinweis auf eine AquaWiz-Korrektur. Eine stabile Folgeprobe stärkt die Vermutung. Bestätigen startet die Driftmessung ab dem neuen Offset. Keine automatische Kalibrierung, keine korrigierten pH-Sensoren.
+- Bestätigte große Eingriffe begrenzen das Referenzlernen für 48 Stunden ab dem Ereignis. Ein bestätigter Atemkalkwechsel startet das Beobachtungsfenster neu. Änderungen wirken auf künftige Auswertungen. Bereits berechnete Warnungen, Messhistorien und Dosiermengen werden nicht umgeschrieben. Biologische Hinweise, Nachtmuster, ΔpH und Atemkalkerschöpfung lassen sich bewerten, ohne Alarme abzuschalten.

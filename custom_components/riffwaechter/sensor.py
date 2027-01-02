@@ -10,6 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from . import tank_device
 from .quality import report
+from .feedback import queue, selected, signed
 from .live import oldest_sample, storage_mb
 
 
@@ -45,13 +46,22 @@ def night_value(data, key):
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    import voluptuous as vol
+    from homeassistant.helpers import entity_platform
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "rueckmeldung", {vol.Required("event"): str, vol.Required("revision"): int,
+                         vol.Required("action"): vol.In(["yes", "no", "later"])}, "async_review")
     async_add_entities(Status(entry, key, label) for key, label in {
         "storage_mb": "Speicherbedarf",
         "oldest_sample": "Ältester gespeicherter Messwert",
         "last_cleanup": "Letzte automatische Speicherbereinigung",
         **{"night_" + k: label for k, label in NIGHT.items()},
         "ph_offset": "pH-Offset",
-        "ph_corrected": "ReefManager pH korrigiert",
+        "setting": "AquaWiz Offset eingeben", "ph_status": "pH-Messstatus",
+        "review_rm": "Letzte bestätigte ReefManager-Kalibrierung",
+        "review_aw": "Letzte bestätigte AquaWiz-Korrektur",
+        "pending": "Offene Vermutungen", "why": "Begründung der Vermutung",
+        "confidence": "Erkennungssicherheit", "drift": "Offset-Änderung seit Korrektur",
         "aw_delta": "AquaWiz ΔpH",
         "bio": "Biologische Ampel", "quality": "Datenqualität", "lime": "Atemkalk",
         "pattern": "Dosiermuster", "reason": "Bewertungshinweis",
@@ -68,7 +78,7 @@ class Status(SensorEntity):
         self._attr_device_info = tank_device(entry)
         self.key = key
         self._attr_native_unit_of_measurement = UNITS.get(key)
-        if key in ("storage_mb", "oldest_sample", "last_cleanup"):
+        if key in ("storage_mb", "oldest_sample", "last_cleanup", "review_rm", "review_aw"):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             if key == "storage_mb":
                 self._size = None
@@ -79,7 +89,7 @@ class Status(SensorEntity):
                 self._attr_device_class = SensorDeviceClass.TIMESTAMP
         # Unitless pH differences need an explicit numeric history marker.
         # Stored hours are a rolling count, not a cumulative total.
-        if key in ("ph_offset", "ph_corrected", "aw_delta", "ph_delta", "observations"):
+        if key in ("ph_offset", "pending", "drift", "aw_delta", "ph_delta", "observations"):
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_name = "Riffwächter " + label
         self._attr_unique_id = entry.entry_id + "_" + key
@@ -143,7 +153,7 @@ class Status(SensorEntity):
             "night_morning": "mdi:weather-sunset-up",
             "night_need": "mdi:calculator",
             "ph_offset": "mdi:plus-minus",
-            "ph_corrected": "mdi:ph",
+            "setting": "mdi:plus-minus", "pending": "mdi:clipboard-check-outline",
             "storage_mb": "mdi:harddisk",
             "oldest_sample": "mdi:calendar-clock",
             "last_cleanup": "mdi:broom",
@@ -165,14 +175,23 @@ class Status(SensorEntity):
         data = self.monitor.data
         if self.key == "storage_mb":
             return self._size
-        if self.key in ("oldest_sample", "last_cleanup"):
+        if self.key in ("oldest_sample", "last_cleanup", "review_rm", "review_aw"):
             stamp = (oldest_sample(data, self.monitor.history)
-                     if self.key == "oldest_sample" else data.get("last_cleanup"))
+                     if self.key == "oldest_sample" else data.get(self.key))
             return datetime.fromtimestamp(stamp, timezone.utc) if stamp is not None else None
         if self.key == "ph_offset":
             return data.get("ph_pair", {}).get("offset")
-        if self.key == "ph_corrected":
-            return data.get("ph_corrected")
+        if self.key == "setting":
+            return signed(data.get("ph_pair", {}).get("offset"))
+        if self.key == "drift":
+            base = data.get("review_aw")
+            event = next((e for e in data.get("reviews", []) if e["kind"] == "aw" and e["t"] == base), None)
+            pair = data.get("ph_pair")
+            return round(pair["offset"]-event["after"], 4) if event and pair and pair["hour"] >= base else None
+        if self.key == "pending":
+            return len(queue(data, int(time())))
+        if self.key in ("why", "confidence"):
+            return (selected(data) or {}).get("reason" if self.key == "why" else "confidence")
         if self.key == "quality":
             return self._quality
         if self.key == "aw_delta":
@@ -192,13 +211,17 @@ class Status(SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        if self.key in ("ph_offset", "ph_corrected"):
+        if self.key == "pending":
+            data = self.monitor.data
+            return {"riffwaechter_feedback": 1, "events": [
+                {k: v for k, v in e.items() if k != "log"} for e in data.get("reviews", [])]}
+        if self.key in ("ph_offset", "setting"):
             data = self.monitor.data
             pair = data.get("ph_pair", {})
             return {"status": data.get("ph_status"), "quelle": data.get("rm_source"),
                     "probe_unix": pair.get("hour"), "erfasst_unix": pair.get("captured"),
                     "aquawiz_ph": pair.get("aquawiz"), "reefmanager_ph": pair.get("reefmanager"),
-                    "offset": pair.get("offset")}
+                    "offset": pair.get("offset"), "eingabe": signed(pair.get("offset"))}
         if self.key == "aw_delta":
             last = (self.monitor.data.get("hours") or [{}])[-1]
             ref, value = last.get("aw_reference"), last.get("aw_delta")
@@ -240,3 +263,7 @@ class Status(SensorEntity):
                     "kh_verbrauch_dkh_h": last.get("rate"), "phase": last.get("phase"),
                     "zusatzwerte": last.get("extra")}
         return {}
+
+    async def async_review(self, event, revision, action):
+        if self.key == "pending":
+            await self.monitor.respond(event, revision, action)

@@ -6,6 +6,7 @@ from homeassistant.components import persistent_notification
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
 
+from .feedback import blocked, calibration, decide, refresh, watch_offset, watch_sample
 from .night import update_night
 from .aquawiz import paired_delta, offset_inputs
 
@@ -18,7 +19,7 @@ from .live import capture, dashboard, prune
 from .core import HOUR, evaluate, mark_major_intervention, number, sample_time, ph_correction
 
 DOMAIN = "riffwaechter"
-PLATFORMS = ["sensor", "button"]
+PLATFORMS = ["sensor", "button", "select"]
 
 
 def tank_device(entry):
@@ -102,6 +103,15 @@ class Monitor:
         self.store.async_delay_save(lambda: self.data, 5)
         async_dispatcher_send(self.hass, self.signal)
 
+    async def respond(self, key, revision, action):
+        from homeassistant.exceptions import HomeAssistantError
+        try:
+            decide(self.data, key, revision, action, int(time()))
+        except ValueError as exc:
+            raise HomeAssistantError(str(exc)) from exc
+        self.save()
+        await self.tick()
+
     def maintenance(self, kind):
         now = int(time())
         self.data.setdefault("events", []).append([now, kind])
@@ -149,15 +159,26 @@ class Monitor:
                     hour = sample_time(str(result), self.hass.config.time_zone, True)
             except (ValueError, TypeError, OverflowError):
                 pass
-        pair, corrected = ph_correction(history, t, source, cfg["kh"], current,
-                                        data.get("ph_pair"), hour, original)
+        before = repr((data.get("reviews"), data.get("buffer_run"), data.get("selected")))
+        refresh(data, t)
+        calibration(data, history, source, current, t)
+        skip = blocked(data, source, hour, t)
+        pair = {} if skip else ph_correction(history, t, source, cfg["kh"], current,
+                                              data.get("ph_pair"), hour, original)
+        watch_offset(data, pair)
+        run = data.get("buffer_run", {})
         status = ("ReefManager-pH auswählen" if not source else
                   "ReefManager-pH nicht verfügbar" if current is None else
+                  "Stabilisierung" if "back" in run else
+                  "Kalibrierung vermutet" if run else
+                  "Kalibrierung – Probe ausgesetzt" if skip else
                   "Warte auf passendes Messpaar" if not pair else "Aktuell")
-        if (pair, corrected, status, source) != (data.get("ph_pair"), data.get("ph_corrected"),
-                                               data.get("ph_status"), data.get("rm_source")):
-            data.update(ph_pair=pair, ph_corrected=corrected, ph_status=status, rm_source=source)
+        if (before != repr((data.get("reviews"), data.get("buffer_run"), data.get("selected")))
+                or (pair, status, source) != (data.get("ph_pair"), data.get("ph_status"), data.get("rm_source"))):
+            data.update(ph_pair=pair, ph_status=status, rm_source=source)
             self.save()
+        if cfg.get("ph") == source and run:
+            context["ph"] = None
         context["phase"] = phase_at(history, context["schedule"])
         history[:] = [r for r in history if t - r["t"] <= 3 * HOUR]
         self.buffer.async_delay_save(lambda: self.history, 5)
@@ -211,6 +232,8 @@ class Monitor:
             sample["ph"] = number(ph.state)
         elif ph and attr != "-" and attr in ph.attributes:
             sample["ph"] = None
+        if cfg.get("ph") == source and blocked(data, source, when, t):
+            sample["ph"] = None
         sample["meters"] = dict(sample.get("meters", {}))
         for src in cfg["sources"]:
             if src["kind"] == "interval":
@@ -227,15 +250,39 @@ class Monitor:
             sample["meters"]["no_dosing"] = 0
         if evaluate(data, sample, cfg):
             update_night(data, self.target())
+            watch_sample(data)
             data["dashboard"] = dashboard(data["hours"])
             self.save()
 
 
 async def async_setup_entry(hass, entry):
+    from pathlib import Path
+    import logging
+    try:
+        from homeassistant.components.http import StaticPathConfig
+        from homeassistant.components.frontend import add_extra_js_url
+        url = "/riffwaechter/feedback-card.js"
+        if url not in hass.data:
+            hass.data[url] = True
+            try:
+                await hass.http.async_register_static_paths([
+                    StaticPathConfig(url, str(Path(__file__).with_name("feedback-card.js")), False)])
+                add_extra_js_url(hass, url + "?v=15")
+            except Exception:
+                hass.data.pop(url, None)
+                raise
+    except Exception:
+        logging.getLogger(__name__).exception("Dashboard-Karte konnte nicht geladen werden")
     monitor = entry.runtime_data = Monitor(hass, entry)
     entry.async_on_unload(monitor.disarm)
     monitor.data = await monitor.store.async_load() or {}
     monitor.data.setdefault("schema", 1)
+    monitor.data.pop("ph_corrected", None)
+    from homeassistant.helpers import entity_registry as er
+    registry = er.async_get(hass)
+    old = registry.async_get_entity_id("sensor", DOMAIN, entry.entry_id + "_ph_corrected")
+    if old:
+        registry.async_remove(old)
     monitor.history = await monitor.buffer.async_load() or monitor.data.pop("context", [])
     if "reset_at" in monitor.data:
         monitor.history = [r for r in monitor.history if r["t"] > monitor.data["reset_at"]]

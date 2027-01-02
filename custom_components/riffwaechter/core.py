@@ -90,7 +90,9 @@ def mark_major_intervention(state, now):
 def learning_hold(state, t):
     """The observation/alert path continues; only reference training pauses."""
     regime = state.get("dosing_regime", {})
-    return (state.get("major_at", 0) <= t < state.get("major_until", 0)
+    intervention = state.get("review_major")
+    return ((intervention is not None and intervention <= t < intervention + MAJOR_HOLD)
+            or state.get("major_at", 0) <= t < state.get("major_until", 0)
             or regime.get("changed_at", 0) <= t < regime.get("until", 0))
 
 
@@ -200,6 +202,7 @@ def update_dosing_regime(state, rows, cfg):
     regime.update(candidate=change, votes=votes)
     if votes < DOSE_CONFIRM:
         return
+    regime.pop("review", None)
     regime.update(mode="paused" if change == "pause" else "active",
                   reference=total if total is not None else ref, change=change, changed_at=t,
                   until=t + DOSE_HOLD, settling=True)
@@ -420,7 +423,7 @@ def evaluate(state, sample, cfg):
         label: {k: reference(base, k, part) for k in ("rate", "ph")}
         for label, part in (("Tag", "Tag"), ("Nacht", "Nacht"), ("Gesamt", None))}
     state["references"]["24h"] = reference(state.get("days", [])[-28:], "kh", minimum=3)
-    lime = [r for r in recent if r["t"] > state.get("lime_reset", -1)]
+    lime = [r for r in recent if r["t"] > max(state.get("lime_reset", -1), state.get("review_replace") or -1)]
     state["lime"] = "Unklar"
     if reliable and pr and kr and ph is not None and co2 is not None and not ventilation and not low_kh and status == "Grün":
         state["lime"] = "Unauffällig"
@@ -453,7 +456,9 @@ def evaluate(state, sample, cfg):
 
 def ph_correction(history, now, source, instrument, current, previous, hour, original):
     """Match only the same tank and the sampling hour, independent of result arrival."""
-    pair = previous or {}
+    pair = dict(previous or {})
+    if pair:
+        pair["offset"] = round(pair["reefmanager"] - pair["aquawiz"], 4)
     if (not source or pair.get("source") != source or pair.get("kh") != instrument
             or not 0 <= now - pair.get("hour", -7200) < 7200):
         pair = {}
@@ -466,8 +471,5 @@ def ph_correction(history, now, source, instrument, current, previous, hour, ori
             row = min(candidates, key=lambda r: abs(r["t"] - hour))
             pair = dict(source=source, kh=instrument, hour=hour, captured=row["t"],
                         reefmanager=row["rm_ph"], aquawiz=original,
-                        offset=round(original - row["rm_ph"], 4))
-    corrected = None
-    if pair and current is not None and 5 < current < 11:
-        corrected = round(current + pair["offset"], 4)
-    return pair, corrected
+                        offset=round(row["rm_ph"] - original, 4))
+    return pair
