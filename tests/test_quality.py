@@ -10,13 +10,13 @@ from quality import report
 
 class Quality(unittest.TestCase):
     def setUp(self):
-        self.cfg = dict(kh="sensor.kh", ph="sensor.ph", co2="sensor.co2", light="light.lamp",
+        self.cfg = dict(kh="sensor.kh", co2="sensor.co2", light="light.lamp",
                         sources=[dict(name="Balling", key="pump", entity="sensor.pump", kind="ml")])
         self.options = {}
         self.states = {v: SimpleNamespace(state="8", attributes={})
                        for v in ("sensor.ph", "sensor.co2", "light.lamp", "sensor.pump")}
         self.row = dict(t=100000, phase="Tag", flags=[], meters={"pump": 4})
-        self.data = {"hours": [self.row]}
+        self.data = {"rm_source": "sensor.ph", "hours": [self.row]}
 
     def show(self, *flags):
         self.row["flags"] = list(flags)
@@ -61,7 +61,7 @@ class Quality(unittest.TestCase):
 
     def test_progress(self):
         self.data["hours"] = [
-            dict(t=100000-i*3600, learn_rate=True, learn_ph=True, rate=.05, ph=8,
+            dict(t=100000-i*3600, learn_rate=True, learn_ph=True, ph_source="sensor.ph", rate=.05, ph=8,
                  phase="Tag" if i <= 3 else "Nacht") for i in range(8, 0, -1)] + [self.row]
         self.row.update(aw_hour=19, aw_days=2, aw_delta=-.302)
         text, d = self.show("KH-Referenz fehlt", "pH-Referenz fehlt")

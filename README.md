@@ -15,7 +15,7 @@ Tests lokal mit `python3 -m unittest discover -s tests -v`. CI läuft auf den se
 Den Ordner `custom_components/riffwaechter` vollständig in `config/custom_components/` übernehmen, Home Assistant neu starten und unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach Riffwächter suchen. Die HACS-Datei ist vorhanden. Die Installation aus einem privaten Repository wurde noch nicht erprobt.
 
 - Als KH-Quelle dient z. B. `sensor.aquaristik_aquawiz_kh`. Für AquaWiz wird das Ergebnis über `last_measurement_utc` auf die volle Stunde der Probenentnahme zurückgeführt. Der Ersatz über `-` ist nur bei zeitnah aktualisierten Sensoren sinnvoll.
-- Für Originalwasser `sensor.aquaristik_aquawiz_ph` wählen. Der Stundenhöchstwert des Raum-CO₂ ist kein Momentanwert. Für die Korrektur den aktuellen CO₂-Sensor verwenden.
+- Den ReefManager als Becken-pH-Quelle verwenden. Der Stundenhöchstwert des Raum-CO₂ ist kein Momentanwert. Für die Korrektur den aktuellen CO₂-Sensor verwenden.
 - Aktive Lichtphase über an/aus oder positive Leistung. Kurzzeitige Änderungen unter 15 Minuten fallen auf den binären Zeitplan zurück.
 - Je physischer Versorgung genau eine Quelle. Für AquaWiz z. B. `sensor.aquaristik_aquawiz_dkh_dosed_today` als kumulativen dKH-Zähler. Nicht zusätzlich die ml-Darstellung derselben Pumpe wählen. Für eine direkte Intervallmenge muss die Entität die Zugabe zwischen voriger und aktueller Probe ausweisen und den aktuellen Zeitstempel tragen.
 - 706 ml Kalkwasser bzw. 16 ml Balling KH erhöhen die KH im Beispielbecken mit 80 l um jeweils 1 dKH. Der Faktor gilt für das gesamte Becken und muss bei Volumenänderungen angepasst werden. Die Volumenangabe skaliert ihn nicht erneut.
@@ -63,7 +63,7 @@ Der Lernstand bleibt erhalten. Bei einem Wechsel von Messquellen, Dosierbilanz, 
 
 ## AquaWiz ΔpH und Tagesprofil ab 0.1.0-alpha.7
 
-Der Sensor **Riffwächter AquaWiz ΔpH** zeigt pH minus pH(O) mit Vorzeichen. Von −0,302 auf −0,400 sinkt der Wert. Die bisherige **pH-Abweichung** vergleicht weiterhin den Originalwasser-pH mit seinem Erwartungswert.
+Der Sensor **Riffwächter AquaWiz ΔpH** zeigt pH minus pH(O) mit Vorzeichen. Von −0,302 auf −0,400 sinkt der Wert. Die bisherige **pH-Abweichung** vergleicht weiterhin den ReefManager-pH mit seinem Erwartungswert.
 
 Die konfigurierte KH-Entität muss direkt von AquaWiz kommen. Die Zuordnung läuft über den Integrationseintrag und die Gerätekennung. Der Riffwächter nutzt die beiden Rohwerte des AquaWiz-ΔpH-Sensors oder die einzelnen AquaWiz-Sensoren mit exakt demselben Messzeitstempel wie die KH. Fehlt ein passendes Paar, bleibt ΔpH unbekannt. Die übrigen Auswertungen laufen weiter.
 
@@ -88,7 +88,7 @@ Die Attribute `einrichtung_pruefen`, `messluecken`, `warten`, `lernfortschritt` 
 
 ## pH-Offset ab 0.1.0-alpha.15
 
-Als KH-Quelle die AquaWiz-Alkalinität verwenden. Bei genau einem ReefManager wird der pH-Sensor automatisch erkannt. Bei mehreren Geräten unter „Konfigurieren“ den rohen ReefManager-pH auswählen. „Originalwasser-pH“ bleibt unverändert.
+Als KH-Quelle die AquaWiz-Alkalinität verwenden. Bei genau einem ReefManager wird der pH-Sensor automatisch erkannt. Bei mehreren Geräten unter „Konfigurieren“ den rohen ReefManager-pH auswählen. Ab alpha.17 entfällt die Auswahl „Originalwasser-pH“. Der Riffwächter liest AquaWiz-pH und pH(O) automatisch über die KH-Quelle. Die biologische Bewertung und die Atemkalkbeobachtung verwenden den ReefManager zur Probenzeit (±60 Sekunden). Bei fehlendem Messwert oder erkannter Kalibrierung entfällt diese pH-Probe. Die pH-Referenz lernt je Quelle und Lichtphase neu. KH- und ΔpH-Verläufe bleiben erhalten.
 
 - **pH-Offset** = ReefManager-pH zur vollen Stunde minus AquaWiz-pH des Originalwassers. Der nächstgelegene Minutenwert darf höchstens 60 Sekunden abweichen. Die Stunde ergibt sich aus dem AquaWiz-Messzeitstempel. KH und pH müssen vom gleichen Gerät und Messzeitpunkt stammen.
 - **AquaWiz Offset eingeben** zeigt dieselbe Differenz mit Vorzeichen. Bei 7,80 im Becken und 8,00 im AquaWiz beträgt die zusätzliche Eingabe −0,20. Nur einmal pro frischer Messung anwenden. Nach zwei Stunden verfällt das Messpaar. Der bisherige korrigierte Sensor entfällt. Alte Verlaufspunkte des numerischen Offsets hatten das umgekehrte Vorzeichen.

@@ -4,11 +4,10 @@
     "step": {
       "user": {
         "title": "Becken einrichten",
-        "description": "Wähle für pH das Originalwasser und für CO₂ den aktuellen Raumwert. Zeitattribut der KH-Probe prüfen. Ein Strich (-) verwendet die HA-Aktualisierung.",
+        "description": "Der ReefManager liefert den Becken-pH. Wähle für CO₂ den aktuellen Raumwert. Zeitattribut der KH-Probe prüfen. Ein Strich (-) verwendet die HA-Aktualisierung.",
         "data": {
           "kh": "Karbonathärte (dKH)",
-          "ph": "Originalwasser-pH",
-          "reefmanager_ph": "ReefManager-pH (leer lassen für automatische Auswahl)",
+          "reefmanager_ph": "ReefManager-pH für Becken und Offset (leer für Automatik)",
           "co2": "Raum-CO₂ (ppm)",
           "light": "HydraBridge – Licht aktiv oder Leistung",
           "schedule": "Lichtzeitplan (an/aus)",
@@ -54,8 +53,7 @@
         "description": "Unter KH-Versorgung kannst du Dosierwege bearbeiten. Änderungen werden erst mit „Einstellungen speichern“ übernommen. Optionaler Zielwert in dKH. Bei einer AquaWiz-Entität mit Endung _aquawiz_kh wird sonst der zugehörige _aquawiz_target_kh gesucht.",
         "data": {
           "kh": "Karbonathärte (dKH)",
-          "ph": "Originalwasser-pH",
-          "reefmanager_ph": "ReefManager-pH (leer lassen für automatische Auswahl)",
+          "reefmanager_ph": "ReefManager-pH für Becken und Offset (leer für Automatik)",
           "co2": "Raum-CO₂ (ppm)",
           "light": "HydraBridge – Licht aktiv oder Leistung",
           "schedule": "Lichtzeitplan (an/aus)",

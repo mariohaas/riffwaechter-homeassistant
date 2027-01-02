@@ -179,6 +179,10 @@ class Status(SensorEntity):
             stamp = (oldest_sample(data, self.monitor.history)
                      if self.key == "oldest_sample" else data.get(self.key))
             return datetime.fromtimestamp(stamp, timezone.utc) if stamp is not None else None
+        if self.key == "ph_delta":
+            last = (data.get("hours") or [{}])[-1]
+            if not data.get("rm_source") or last.get("ph_source") != data["rm_source"]:
+                return None
         if self.key == "ph_offset":
             return data.get("ph_pair", {}).get("offset")
         if self.key == "setting":

@@ -17,7 +17,7 @@ def fields():
     entity = selector.EntitySelector()
     return vol.Schema({
         vol.Required("kh"): entity,
-        **{vol.Optional(k): entity for k in ("reefmanager_ph", "ph", "co2", "light", "schedule",
+        **{vol.Optional(k): entity for k in ("reefmanager_ph", "co2", "light", "schedule",
                                              "no3", "po4", "salinity", "calcium")},
         vol.Required("time_attr", default="last_measurement_utc"): str,
         vol.Required("hourly", default=True): bool,
@@ -97,7 +97,7 @@ def source_fields(first):
 
 def inputs_changed(old, new, options, updated):
     """Keep thresholds and labels out of the measurement boundary."""
-    keys = ("kh", "ph", "co2", "light", "schedule", "time_attr", "hourly", "volume")
+    keys = ("kh", "co2", "light", "schedule", "time_attr", "hourly", "volume")
     def meters(cfg):
         return [{k: v for k, v in src.items() if k != "name"} for src in cfg["sources"]]
     return (any(old.get(k) != new.get(k) for k in keys)

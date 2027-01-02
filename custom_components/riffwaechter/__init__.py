@@ -16,7 +16,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .live import capture, dashboard, prune
-from .core import HOUR, evaluate, mark_major_intervention, number, sample_time, ph_correction
+from .core import HOUR, evaluate, mark_major_intervention, number, sample_time, ph_correction, tank_reading
 
 DOMAIN = "riffwaechter"
 PLATFORMS = ["sensor", "button", "select"]
@@ -50,7 +50,7 @@ class Monitor:
     def __init__(self, hass, entry):
         self.hass = hass
         self.entry = entry
-        self.cfg = entry.data
+        self.cfg = {k: v for k, v in entry.data.items() if k != "ph"}
         self.signal = DOMAIN + "_" + entry.entry_id
         self.store = Store(hass, 1, self.signal)
         self.buffer = Store(hass, 1, self.signal + "_buffer")
@@ -144,12 +144,12 @@ class Monitor:
                 state = self.hass.states.get(src["entity"])
                 meters[src["key"]] = number(state.state) if state else None
         context = dict(t=t, meters=meters, light=active(self.read("light")),
-                       co2=number(self.read("co2")), ph=number(self.read("ph")))
+                       co2=number(self.read("co2")))
         context["schedule"] = active(self.read("schedule"))
         context["extra"] = {k: number(self.read(k)) for k in
                             ("no3", "po4", "salinity", "calcium")}
         source, current, result, original = offset_inputs(self.hass, cfg)
-        context.update(rm_source=source, rm_ph=current)
+        context.update(rm_source=source, rm_ph=current, ph=current)
         history.append(context)
         hour = None
         if result:
@@ -177,7 +177,7 @@ class Monitor:
                 or (pair, status, source) != (data.get("ph_pair"), data.get("ph_status"), data.get("rm_source"))):
             data.update(ph_pair=pair, ph_status=status, rm_source=source)
             self.save()
-        if cfg.get("ph") == source and run:
+        if run:
             context["ph"] = None
         context["phase"] = phase_at(history, context["schedule"])
         history[:] = [r for r in history if t - r["t"] <= 3 * HOUR]
@@ -226,14 +226,13 @@ class Monitor:
                   "config": len(data["configurations"]) - 1}
         sample.update(paired_delta(self.hass, kh))
         sample['time_zone'] = self.hass.config.time_zone
-        # Original water pH reported by AquaWiz belongs to the same lab result.
-        ph = self.hass.states.get(cfg["ph"]) if cfg.get("ph") else None
-        if ph and attr != "-" and ph.attributes.get(attr) == stamp:
-            sample["ph"] = number(ph.state)
-        elif ph and attr != "-" and attr in ph.attributes:
-            sample["ph"] = None
-        if cfg.get("ph") == source and blocked(data, source, when, t):
-            sample["ph"] = None
+        # Always pair the tank reading with the sampling time, never the lab result time.
+        sample["ph_source"] = source or "unavailable"
+        sample["ph"] = None
+        if source and not blocked(data, source, when, t):
+            tank = tank_reading(history, source, when)
+            if tank:
+                sample["ph"] = tank["rm_ph"]
         sample["meters"] = dict(sample.get("meters", {}))
         for src in cfg["sources"]:
             if src["kind"] == "interval":

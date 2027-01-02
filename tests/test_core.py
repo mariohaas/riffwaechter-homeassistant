@@ -24,6 +24,26 @@ class Core(unittest.TestCase):
         evaluate(self.s, {**point, **kw}, self.cfg)
         return self.s["hours"][-1]
 
+    def test_reference_switch(self):
+        row = self.tick(ph_source="rm", ph=7.8, aw_ph=8.1)
+        self.assertIsNotNone(row["expected"])
+        self.assertIsNone(row["ph_delta"])
+        for _ in range(7):
+            row = self.tick(ph_source="rm", ph=7.8, aw_ph=8.1)
+        self.assertEqual(row["ph_delta"], 0)
+        self.assertEqual(self.s["references"]["Tag"]["ph"][0], 7.8)
+        self.assertIsNone(self.tick(ph_source="rm2", ph=8.2)["ph_delta"])
+
+    def test_tank_source(self):
+        from core import tank_reading
+        history = [dict(t=3590, ph=8.1, rm_source="rm", rm_ph=7.8),
+                   dict(t=3600, ph=8.1, rm_source="other", rm_ph=8.2)]
+        self.assertEqual(tank_reading(history, "rm", 3600)["rm_ph"], 7.8)
+        self.assertIsNone(tank_reading(history, "rm", 3700))
+        self.assertIsNone(tank_reading(history, None, 3600))
+        history[0]["rm_ph"] = None
+        self.assertIsNone(tank_reading(history, "rm", 3600))
+
     def test_time(self):
         for minute in ("32", "44"):
             self.assertEqual(sample_time("2026-12-31T09:" + minute, "Europe/Berlin"),

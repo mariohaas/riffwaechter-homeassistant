@@ -40,8 +40,8 @@ def report(data, cfg, options, lookup, now, zone):
         flags.clear()
 
     ph_ready = True
-    for key, label in (("ph", "pH"), ("co2", "Raum-CO₂")):
-        entity = cfg.get(key)
+    for key, label in (("ph", "ReefManager-pH"), ("co2", "Raum-CO₂")):
+        entity = data.get("rm_source") if key == "ph" else cfg.get(key)
         if not entity:
             ph_ready = False
             check.append(f"{label} nicht zugeordnet. Für die pH-Referenz im Zahnrad auswählen.")
@@ -147,7 +147,7 @@ def report(data, cfg, options, lookup, now, zone):
             if not enabled:
                 continue
             n = sum(1 for r in base if r.get("learn_" + key, r.get("learn"))
-                    and r.get(key) is not None)
+                    and r.get(key) is not None and (key != "ph" or r.get("ph_source") == data.get("rm_source")))
             if n < 6:
                 learning.append(f"{name} {phase} {n}/6")
             elif name + "-Referenz fehlt" in flags:

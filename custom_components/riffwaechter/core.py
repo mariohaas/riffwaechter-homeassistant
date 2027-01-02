@@ -312,10 +312,12 @@ def evaluate(state, sample, cfg):
             rate = (previous["kh"] + dose - kh) * HOUR / span
     base = [r for r in rows[-900:] if t - r["t"] <= 28 * DAY]
     kr = reference(base, "rate", phase)
-    pr = reference(base, "ph", phase)
+    source = sample.get("ph_source")
+    ph_base = [r for r in base if r.get("ph_source") == source]
+    pr = reference(ph_base, "ph", phase)
     limit = cfg.get("co2_ref", 800)
     # Empirical correction only if paired observations span enough CO2.
-    pairs = [(r["co2"], r["ph"]) for r in base if r.get("learn_ph", r["learn"])
+    pairs = [(r["co2"], r["ph"]) for r in ph_base if r.get("learn_ph", r["learn"])
              and r["phase"] == phase and r["co2"] is not None and r["ph"] is not None]
     slope = None
     if len(pairs) >= 12:
@@ -349,7 +351,7 @@ def evaluate(state, sample, cfg):
     weak = bool(reliable and old and old[0] > 0 and
                 old[0] - rate > max(old[0] * cfg.get("kh_drop", .4) / 2,
                                     2 * old[1], .015 if estimated else .005))
-    row = dict(t=t, weak=weak, expected=kr[0] if kr else None,
+    row = dict(t=t, ph_source=source, weak=weak, expected=kr[0] if kr else None,
                reported=sample.get("reported"), received=sample.get("received"),
                config=sample.get("config"), light=sample.get("light"),
                schedule=sample.get("schedule"),
@@ -376,7 +378,7 @@ def evaluate(state, sample, cfg):
         r.get("aw_source") == row["aw_source"] and r["phase"] == phase
         and (r["low_kh"] or r.get("weak")) for r in recent[-4:-1]))
     row["ok"] = reliable and not (low_kh or low_ph or weak or row["aw_confirmed"])
-    combined = sum(r["low_kh"] and r["low_ph"] for r in recent)
+    combined = sum(r["low_kh"] and r["low_ph"] for r in recent if r.get("ph_source") == source)
     status = state.get("bio", "Lernphase")
     if reliable and kr:
         if low_kh and (combined >= 3 or votes >= 6):
@@ -420,10 +422,10 @@ def evaluate(state, sample, cfg):
     row["learn_ph"] = clean and ph is not None and co2 is not None and not ventilation
     row["learn"] = row["learn_rate"] and row["learn_ph"]
     state["references"] = {
-        label: {k: reference(base, k, part) for k in ("rate", "ph")}
+        label: {k: reference(ph_base if k == "ph" else base, k, part) for k in ("rate", "ph")}
         for label, part in (("Tag", "Tag"), ("Nacht", "Nacht"), ("Gesamt", None))}
     state["references"]["24h"] = reference(state.get("days", [])[-28:], "kh", minimum=3)
-    lime = [r for r in recent if r["t"] > max(state.get("lime_reset", -1), state.get("review_replace") or -1)]
+    lime = [r for r in recent if r.get("ph_source") == source and r["t"] > max(state.get("lime_reset", -1), state.get("review_replace") or -1)]
     state["lime"] = "Unklar"
     if reliable and pr and kr and ph is not None and co2 is not None and not ventilation and not low_kh and status == "Grün":
         state["lime"] = "Unauffällig"
@@ -464,12 +466,19 @@ def ph_correction(history, now, source, instrument, current, previous, hour, ori
         pair = {}
     if (source and hour is not None and 0 <= now - hour < 7200
             and hour > pair.get("hour", -1) and original is not None and 5 < original < 11):
-        candidates = [r for r in history if r.get("rm_source") == source
-                      and abs(r["t"] - hour) <= 60 and r.get("rm_ph") is not None
-                      and 5 < r["rm_ph"] < 11]
-        if candidates:
-            row = min(candidates, key=lambda r: abs(r["t"] - hour))
+        row = tank_reading(history, source, hour)
+        if row:
             pair = dict(source=source, kh=instrument, hour=hour, captured=row["t"],
                         reefmanager=row["rm_ph"], aquawiz=original,
                         offset=round(row["rm_ph"] - original, 4))
     return pair
+
+
+def tank_reading(history, source, when):
+    """Use only the selected instrument within one minute of the sample."""
+    if not source:
+        return None
+    return min((r for r in history if r.get("rm_source") == source
+                and abs(r["t"] - when) <= 60 and r.get("rm_ph") is not None
+                and 5 < r["rm_ph"] < 11),
+               key=lambda r: abs(r["t"] - when), default=None)

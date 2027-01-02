@@ -167,7 +167,7 @@ def watch_sample(d):
         "bio": (d.get("bio") in ("Gelb", "Rot"), d.get("reason", "KH-Verlauf prüfen")),
         "night": (bool(d.get("night", {}).get("level")), d.get("night", {}).get("reason") or "Nachtbilanz prüfen."),
         "delta": (row.get("aw_confirmed"), "ΔpH wiederholt unter der Stundenreferenz."),
-        "major": (prev and t-prev["t"] <= 4500 and all(r.get("kh") and r.get("ph") for r in (prev,row))
+        "major": (prev and prev.get("ph_source") == row.get("ph_source") and t-prev["t"] <= 4500 and all(r.get("kh") and r.get("ph") for r in (prev,row))
                   and abs(row["kh"]-prev["kh"]) >= .6 and abs(row["ph"]-prev["ph"]) >= .2,
                   "KH und pH sprangen gleichzeitig um mindestens 0,6 dKH und 0,2 pH. Eingriff prüfen.")}
     for kind, (active, reason) in checks.items():
