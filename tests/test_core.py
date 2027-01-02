@@ -200,7 +200,7 @@ class Core(unittest.TestCase):
         for hour in range(24 * 367):
             point = dict(t=hour * HOUR, ph=8, co2=610, extra={"po4": .03})
             self.assertTrue(capture(state, point, self.cfg))
-        self.assertEqual(len(state["observations"]), 8760)
+        self.assertEqual(len(state["observations"]), 2160)
         self.assertEqual(len(state["observation_days"]), 366)
         self.assertEqual(state["observation_days"][0]["po4"]["median"], .03)
         self.assertNotIn("bio", state)
@@ -483,3 +483,53 @@ class Offset(unittest.TestCase):
                        dict(hour=0), dict(hour=7200), dict(ph=None), dict(ph=0)):
             self.assertEqual(self.match(**change), ({}, None))
         self.assertEqual(self.match(previous=pair, current=None), (pair, None))
+
+
+class Retention(unittest.TestCase):
+    def test_existing_archive_and_config_indices(self):
+        from live import prune, oldest_sample
+        now = 1500 * DAY
+        state = dict(configurations=list("ABCDE"),
+                     hours=[dict(t=now-90*DAY, config=0), dict(t=now-89*DAY, config=3)],
+                     observations=[dict(t=now-85*DAY, config=1), dict(t=now-2*DAY, config=3)],
+                     night=dict(nights=list(range(35))))
+        for _ in range(2):
+            prune(state, now)
+            state = json.loads(json.dumps(state))
+            self.assertEqual(state["configurations"], list("BDE"))
+            self.assertEqual([r["config"] for r in state["observations"]], [0, 1])
+            self.assertEqual([r["config"] for r in state["hours"]], [1])
+            self.assertEqual(state["night"]["nights"], list(range(7, 35)))
+            self.assertEqual(oldest_sample(state, []), now-89*DAY)
+            self.assertEqual(state["last_cleanup"], now)
+
+    def test_calendar_retention(self):
+        from live import prune
+        for year, start in (("2028-02-29", "2025-02-28"), ("2027-01-02", "2024-01-02")):
+            now, cutoff = [sample_time(d+"T12:00:00Z", "UTC") for d in (year, start)]
+            day = cutoff // DAY
+            state = {k: [{"day": day-1}, {"day": day}] for k in ("days", "observation_days")}
+            state["events"] = [[cutoff-1, "lime"], [cutoff, "major"]]
+            prune(state, now)
+            self.assertEqual(state["events"], [[cutoff, "major"]])
+            for key in ("days", "observation_days"):
+                self.assertEqual(state[key], [{"day": day}])
+
+    def test_empty_and_offline(self):
+        from live import prune, oldest_sample, capture
+        state = {"hours": [{"t": 0}], "events": [[0, "major"]]}
+        capture(state, {"t": 1500*DAY}, {})
+        self.assertEqual(state["hours"], [])
+        self.assertEqual(state["events"], [])
+        self.assertIsNone(oldest_sample({}, []))
+        self.assertEqual(oldest_sample({}, [{"t": 42}]), 42)
+
+    def test_file_sizes(self):
+        from tempfile import TemporaryDirectory
+        from live import storage_mb
+        with TemporaryDirectory() as root:
+            paths = [Path(root)/k for k in ("main", "buffer")]
+            self.assertIsNone(storage_mb(paths))
+            paths[0].write_bytes(bytes(100000))
+            paths[1].write_bytes(bytes(1234))
+            self.assertEqual(storage_mb(paths), .101234)

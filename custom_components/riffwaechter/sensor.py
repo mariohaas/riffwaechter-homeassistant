@@ -1,13 +1,16 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from time import time
 
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.const import EntityCategory
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from . import tank_device
 from .quality import report
+from .live import oldest_sample, storage_mb
 
 
 UNITS = {"aw_delta": None, "consumption": "dKH", "expected": "dKH", "difference": "%",
@@ -43,6 +46,9 @@ def night_value(data, key):
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(Status(entry, key, label) for key, label in {
+        "storage_mb": "Speicherbedarf",
+        "oldest_sample": "Ältester gespeicherter Messwert",
+        "last_cleanup": "Letzte automatische Speicherbereinigung",
         **{"night_" + k: label for k, label in NIGHT.items()},
         "ph_offset": "pH-Offset",
         "ph_corrected": "ReefManager pH korrigiert",
@@ -62,6 +68,15 @@ class Status(SensorEntity):
         self._attr_device_info = tank_device(entry)
         self.key = key
         self._attr_native_unit_of_measurement = UNITS.get(key)
+        if key in ("storage_mb", "oldest_sample", "last_cleanup"):
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+            if key == "storage_mb":
+                self._size = None
+                self._attr_native_unit_of_measurement = "MB"
+                self._attr_state_class = SensorStateClass.MEASUREMENT
+                self._attr_suggested_display_precision = 3
+            else:
+                self._attr_device_class = SensorDeviceClass.TIMESTAMP
         # Unitless pH differences need an explicit numeric history marker.
         # Stored hours are a rolling count, not a cumulative total.
         if key in ("ph_offset", "ph_corrected", "aw_delta", "ph_delta", "observations"):
@@ -70,6 +85,11 @@ class Status(SensorEntity):
         self._attr_unique_id = entry.entry_id + "_" + key
 
     async def async_added_to_hass(self):
+        if self.key == "storage_mb":
+            self.async_on_remove(async_call_later(self.hass, 10, self._measure))
+            self.async_on_remove(async_track_time_interval(
+                self.hass, self._measure, timedelta(minutes=5)))
+            return
         update = self.async_write_ha_state
         if self.key == "quality":
             self._read_quality()
@@ -78,6 +98,12 @@ class Status(SensorEntity):
                 self.hass, update, timedelta(minutes=1)))
         self.async_on_remove(async_dispatcher_connect(
             self.hass, self.monitor.signal, update))
+
+    async def _measure(self, now):
+        paths = [self.hass.config.path(".storage", self.monitor.signal + suffix)
+                 for suffix in ("", "_buffer")]
+        self._size = await self.hass.async_add_executor_job(storage_mb, paths)
+        self.async_write_ha_state()
 
     def _read_quality(self):
         monitor = self.monitor
@@ -118,6 +144,9 @@ class Status(SensorEntity):
             "night_need": "mdi:calculator",
             "ph_offset": "mdi:plus-minus",
             "ph_corrected": "mdi:ph",
+            "storage_mb": "mdi:harddisk",
+            "oldest_sample": "mdi:calendar-clock",
+            "last_cleanup": "mdi:broom",
             "aw_delta": "mdi:delta",
             "bio": "mdi:traffic-light",
             "lime": "mdi:air-filter",
@@ -134,6 +163,12 @@ class Status(SensorEntity):
     @property
     def native_value(self):
         data = self.monitor.data
+        if self.key == "storage_mb":
+            return self._size
+        if self.key in ("oldest_sample", "last_cleanup"):
+            stamp = (oldest_sample(data, self.monitor.history)
+                     if self.key == "oldest_sample" else data.get("last_cleanup"))
+            return datetime.fromtimestamp(stamp, timezone.utc) if stamp is not None else None
         if self.key == "ph_offset":
             return data.get("ph_pair", {}).get("offset")
         if self.key == "ph_corrected":

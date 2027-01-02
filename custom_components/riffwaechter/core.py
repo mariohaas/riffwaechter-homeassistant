@@ -446,7 +446,7 @@ def evaluate(state, sample, cfg):
             kh=sum(rates) if len(rates) == 24 else None,
             doses=[r["dose"] for r in group], learn=len(group) == 24 and all(r["learn_rate"] for r in group)))
         state["pattern"] = pattern([d["doses"] for d in state["days"][-7:]])
-    while rows and rows[0]["t"] <= t - 365 * DAY:
+    while rows and rows[0]["t"] <= t - 90 * DAY:
         rows.pop(0)
     return True
 

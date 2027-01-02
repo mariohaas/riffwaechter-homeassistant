@@ -14,7 +14,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .live import capture, dashboard
+from .live import capture, dashboard, prune
 from .core import HOUR, evaluate, mark_major_intervention, number, sample_time, ph_correction
 
 DOMAIN = "riffwaechter"
@@ -250,7 +250,9 @@ async def async_setup_entry(hass, entry):
             monitor.data.setdefault("configurations", []).append(
                 {"from": cutoff, "values": dict(entry.data)})
             monitor.save()
+    prune(monitor.data, int(time()))
     await monitor.tick()
+    monitor.save()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_track_time_interval(hass, monitor.tick, timedelta(minutes=1)))
     return True

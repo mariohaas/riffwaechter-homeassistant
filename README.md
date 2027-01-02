@@ -30,7 +30,7 @@ Der Rechenkern erwartet Stundenproben mit 45 bis 75 Minuten Abstand. Referenzen 
 
 Ab dem ersten Start speichert die Integration pro UTC-Stunde den ersten verfügbaren Kontext separat von den KH-Proben. Bei Ausfall der KH-Quelle läuft diese Aufzeichnung weiter. Fehlende Stunden werden nicht aufgefüllt. Der Kontext enthält die zugeordneten Messwerte, Zählerstände, Licht und Zeitplan. Messwerte und Konfiguration bleiben lokal im HA-Speicher. Bei Updates denselben Konfigurationseintrag behalten und vorab ein vollständiges HA-Backup erstellen. Eine Neueinrichtung erzeugt eine neue Speicherkennung.
 
-- **Gespeicherte Stunden** zählt die lokalen Beobachtungen der letzten 365 Tage. Das Attribut `kh_proben` zählt separat die erfassten KH-Proben. Die Tagesstatistiken bleiben ohne zeitliche Löschfrist erhalten.
+- **Gespeicherte Stunden** zählt die lokalen Beobachtungen der letzten 90 Tage. Das Attribut `kh_proben` zählt separat die erfassten KH-Proben. Die Tagesstatistiken bleiben drei Jahre erhalten.
 - **Bilanzierte Stunden** zeigt die Zahl auswertbarer Intervalle unter den letzten 24 Proben. Der 24-h-Verbrauch bleibt bei Lücken und Zählerresets unbekannt. Ein täglich zurückgesetzter Zähler kann diese Anzeige dauerhaft einschränken.
 - **Erwarteter KH-Verbrauch** summiert die jeweiligen Referenzen derselben 24 Stunden. Die Abweichung wird nur bei positiver, vollständiger Referenz angezeigt.
 - **Bewertungshinweis** erläutert die letzte Einschätzung. Ein allmählicher Rückgang kann Gelb auslösen, wenn vier der letzten sechs Intervalle (bei Schätzungen fünf) unter einer mindestens einen Tag alten Referenz liegen. Dafür werden mindestens zwölf passende ältere Intervalle benötigt. Diese Schwellen müssen sich im Betrieb erst bewähren.
@@ -94,3 +94,15 @@ Als KH-Quelle die AquaWiz-Alkalinität verwenden. Bei genau einem ReefManager wi
 - **ReefManager pH korrigiert** = aktueller ReefManager-pH plus letzter gültiger Offset. Beide Sensoren zeigen die Messpaarung in ihren Attributen. Ohne aktuellen Rohwert bleibt der korrigierte Wert unbekannt. Zwei Stunden nach der Probenstunde verfällt das Paar.
 
 Nach Installation auf die nächste volle Stunde und das zugehörige Ergebnis warten. Wenn das Gerät nur die Abschlusszeit meldet und die Messung über die Stundengrenze hinaus dauert, lässt sich die tatsächliche Entnahmestunde daraus nicht sicher ermitteln. Die Korrektur dient nur der Anzeige. Geräte, Lernwerte und Warnlogik bleiben unverändert.
+
+## Speicherverwaltung ab 0.1.0-alpha.14
+
+Beim ersten Start nach dem Update entfernt der Riffwächter ältere Einzelmessungen aus seinem eigenen Speicher. Wer diese aufheben möchte, sollte vorher ein Backup erstellen. Der Home-Assistant-Recorder bleibt unberührt.
+
+Die Bereinigung läuft beim Laden und zu Beginn jeder neuen UTC-Stunde, auch ohne KH-Messung. Der Minutenpuffer umfasst drei Stunden. Beide Stundenarchive umfassen jeweils 90 Tage einschließlich der laufenden Stunde. Die letzten 28 Nachtbilanzen bleiben erhalten. Tagesstatistiken und Wartungsereignisse bleiben drei Kalenderjahre erhalten. Der Riffwächter behält die aktuelle Konfiguration und alle Versionen, auf die gespeicherte Stundenwerte verweisen.
+
+Unter **Diagnose** findest du drei Sensoren.
+
+- **Speicherbedarf** summiert die Dateigrößen von Hauptspeicherdatei und Minutenpuffer in MB (1 MB = 1.000.000 Bytes). Erste Abfrage nach zehn Sekunden, danach alle fünf Minuten. Bei fehlenden Dateien bleibt der Wert unbekannt.
+- **Ältester gespeicherter Messwert** zeigt den frühesten Einzelwert aus Minutenpuffer und Stundenarchiven. Tagesstatistiken zählen separat.
+- **Letzte automatische Speicherbereinigung** zeigt den letzten Prüflauf, auch wenn keine Daten abgelaufen waren.

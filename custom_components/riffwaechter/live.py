@@ -1,4 +1,6 @@
 """Local observations independent of KH availability and warning rules."""
+from datetime import datetime, timezone
+from os.path import getsize
 from statistics import median
 
 HOUR = 3600
@@ -28,9 +30,7 @@ def capture(data, context, config):
                               "max": max(values), "count": len(values)}
         data.setdefault("observation_days", []).append(daily)
     archive.append({**context, "config": len(versions) - 1})
-    for series in (archive, data.get("hours", [])):
-        while series and series[0]["t"] // HOUR <= slot - 365 * 24:
-            series.pop(0)
+    prune(data, t)
     return True
 
 
@@ -52,3 +52,57 @@ def dashboard(rows):
             result.update(expected=round(expected, 3),
                           difference=round(100 * (actual / expected - 1), 1))
     return result
+
+
+def prune(data, now):
+    """Run on startup and each UTC hour, including periods without KH."""
+    cutoff = now // HOUR - 90 * 24
+    for key in ("observations", "hours"):
+        rows = data.get(key, [])
+        while rows and rows[0]["t"] // HOUR <= cutoff:
+            rows.pop(0)
+    nights = data.get("night", {}).get("nights", [])
+    del nights[:-28]
+
+    utc = datetime.fromtimestamp(now, timezone.utc)
+    try:
+        anniversary = utc.replace(year=utc.year - 3)
+    except ValueError:  # February 29
+        anniversary = utc.replace(year=utc.year - 3, day=28)
+    start = int(anniversary.timestamp())
+    for key in ("days", "observation_days"):
+        rows = data.get(key, [])
+        while rows and rows[0]["day"] < start // DAY:
+            rows.pop(0)
+    if "events" in data:
+        data["events"] = [e for e in data["events"] if e[0] >= start]
+
+    # Both archives use positional indices. Keep the active version last.
+    versions = data.get("configurations", [])
+    if len(versions) > 1:
+        used = {len(versions) - 1}
+        for key in ("observations", "hours"):
+            used.update(r.get("config") for r in data.get(key, []))
+        mapping = {old: new for new, old in enumerate(
+            i for i in range(len(versions)) if i in used)}
+        if len(mapping) < len(versions):
+            for key in ("observations", "hours"):
+                for row in data.get(key, []):
+                    if row.get("config") in mapping:
+                        row["config"] = mapping[row["config"]]
+            data["configurations"] = [versions[i] for i in mapping]
+    data["last_cleanup"] = now
+
+
+def oldest_sample(data, history):
+    return min((rows[0]["t"] for rows in
+                (history, data.get("hours"), data.get("observations")) if rows),
+               default=None)
+
+
+def storage_mb(paths):
+    """Measure both persisted files off the event loop."""
+    try:
+        return round(sum(getsize(path) for path in paths) / 1_000_000, 6)
+    except OSError:
+        return None
